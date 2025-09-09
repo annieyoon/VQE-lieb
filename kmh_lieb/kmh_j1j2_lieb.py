@@ -718,6 +718,7 @@ class HybridVQDAnsatz:
         self.spin_only_flag = bool(spin_only and not fermion_only)
         self.fermion_only_flag = bool(fermion_only and not spin_only)
 
+
     def num_parameters(self):
         return self.reps * self.params_per_round
 
@@ -750,13 +751,13 @@ def expectation_sparse(state: Statevector, H: SparsePauliOp) -> float:
         val += c * state.expectation_value(Pauli(lbl))
     return float(np.real(val))
 
-
 def neel_seed(pos):
     qc = QuantumCircuit(len(pos))
     for q in sorted(pos.keys())[::2]:
         qc.x(q)
     return qc
 
+# ---- Build state from ansatz parameters ----
 def fermion_half_filling_seed(ansatz, pattern="sz0"):
     """
     Prepare a computational-basis seed with total N_e = #sites (half filling).
@@ -1021,7 +1022,6 @@ def spin_structure_factor(state: Statevector,
 # (네가 이미 만든) L=1 좌표/엣지
 pos1, E1 = lieb_L1()  # 반드시 (pos: dict, edges: list) 반환하도록 되어 있어야 함
 
-# 스핀 전용 ansatz: J1/J2 켜고, 색분할(optional) 켬
 ans_spin = SpinJ1J2SymAnsatz(pos1, E1, J1=1.0, J2=0.3, reps=2)
 
 # 스핀 해밀토니안 (같은 파라미터로 생성)
@@ -1106,3 +1106,13 @@ def plot_spin_scan(scan):
         plt.plot(J2, vals, '-o', label=f"S{q}")
     plt.xlabel("J2"); plt.ylabel("S(q)"); plt.title("Spin structure factors"); plt.legend()
     plt.tight_layout(); plt.show()
+
+    # L=1, L=2, L=4 순서로 스윕
+scan_L1 = run_spin_scan(pos1, E1, J1=1.0, J2_list=np.linspace(0,0.6,13), reps=2)
+plot_spin_scan(scan_L1)
+
+scan_L2 = run_spin_scan(pos2, E2, J1=1.0, J2_list=np.linspace(0,0.6,13), reps=2)
+plot_spin_scan(scan_L2)
+
+scan_L4 = run_spin_scan(pos4, E4, J1=1.0, J2_list=np.linspace(0,0.6,13), reps=2)
+plot_spin_scan(scan_L4)

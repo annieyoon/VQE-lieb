@@ -669,30 +669,47 @@ def expectation_sparse(state: Statevector, H: SparsePauliOp) -> float:
         val += c * state.expectation_value(Pauli(lbl))
     return float(np.real(val))
 
+def fermion_half_filling_seed_circuit(pos, pattern='alt'):
+    """
+    JW ordering과 일관되게 half-filling(|N_sites electrons|) 제품상태를 만든다.
+    pattern='alt': 사이트 인덱스 짝/홀에 따라 ↑/↓를 번갈아 채워 Sz≈0 유지.
+    """
+    sites = sorted(pos.keys())
+    n_sites = len(sites)
+    n_qubits = 2 * n_sites
+    site_index = {i: idx for idx, i in enumerate(sites)}
+    qc = QuantumCircuit(n_qubits, name="half_filling_seed")
+
+    # JW 모드 인덱스: p = 2*site_idx + spin (spin=0: up, 1: down)
+    for k, i in enumerate(sites):
+        s = k % 2          # 0,1,0,1,... 로 번갈아 스핀 채움 → Sz ≈ 0
+        p = 2*site_index[i] + s
+        q = n_qubits - 1 - p   # little-endian 라벨 ↔ 큐빗 인덱스 변환
+        qc.x(q)                # 해당 모드 점유(|1>)로 설정
+    return qc
 
 # ---- Build state from ansatz parameters ----
 def state_from_ansatz(ansatz, thetas):
-    """
-    Build statevector from ansatz parameters.
-    Seeding policy (replaces all previous options):
-      - Spin-only (1 qubit/site; e.g., SpinJ1J2SymAnsatz): use triad-weighted seed (Tiling A).
-      - Otherwise (KMH fermionic or hybrid): no seed (|0...0⟩).
-    """
     circ = ansatz.build(thetas)
-    # default: no seed
     base = QuantumCircuit(circ.num_qubits)
-    # spin-only detection via flags used in our builders
+
     if getattr(ansatz, 'spin_only_flag', False) and not getattr(ansatz, 'fermion_only_flag', False):
-        # triad-weighted Heisenberg seed on 1 qubit/site
         seed = build_tri_seed_circuit_tbweighted(
             ansatz.pos, getattr(ansatz, 'edges', []),
             Delta=1.0, phi_total=np.pi/2, pick='ground',
             leftover_mode='Ry', eps=0.2, base='neel'
         )
-        # safety: sizes must match (spin-only should have n_qubits == #sites)
         if seed.num_qubits != circ.num_qubits:
-            raise ValueError(f"Triad seed qubit mismatch: seed {seed.num_qubits} vs circuit {circ.num_qubits}")
+            raise ValueError("Triad seed qubit mismatch")
         base = seed
+
+    elif getattr(ansatz, 'fermion_only_flag', False) and not getattr(ansatz, 'spin_only_flag', False):
+        # ★ 여기 추가: 전자 half-filling 씨앗
+        seed = fermion_half_filling_seed_circuit(ansatz.pos, pattern='alt')
+        if seed.num_qubits != circ.num_qubits:
+            raise ValueError("Fermion seed qubit mismatch")
+        base = seed
+
     circ = base.compose(circ)
     return Statevector.from_label('0'*circ.num_qubits).evolve(circ)
 

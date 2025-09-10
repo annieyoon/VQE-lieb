@@ -751,66 +751,30 @@ def expectation_sparse(state: Statevector, H: SparsePauliOp) -> float:
         val += c * state.expectation_value(Pauli(lbl))
     return float(np.real(val))
 
-def neel_seed(pos):
-    qc = QuantumCircuit(len(pos))
-    for q in sorted(pos.keys())[::2]:
-        qc.x(q)
-    return qc
 
 # ---- Build state from ansatz parameters ----
-def fermion_half_filling_seed(ansatz, pattern="sz0"):
-    """
-    Prepare a computational-basis seed with total N_e = #sites (half filling).
-    pattern:
-      - "all_up": put one ↑ electron on every site (S_z = +N/2)  [간단하지만 편향]
-      - "sz0":    stagger ↑/↓ across sites to make total S_z = 0 [권장]
-    """
-    n_sites = len(ansatz.pos)
-    sites = sorted(ansatz.pos.keys())
-    site_idx = ansatz.kmh_meta["site_index"]   # 0..n_sites-1
-    n_qubits = ansatz.n_qubits
-
-    qc = QuantumCircuit(n_qubits)
-
-    if pattern == "all_up":
-        for i in sites:
-            q = 2*site_idx[i] + 0   # ↑
-            qc.x(q)
-    elif pattern == "sz0":
-        for k, i in enumerate(sites):
-            spin = 0 if (k % 2 == 0) else 1     # ↑, ↓ 교대
-            q = 2*site_idx[i] + spin
-            qc.x(q)
-    else:
-        raise ValueError("unknown pattern for fermion_half_filling_seed")
-    return qc
-
-def state_from_ansatz(ansatz, thetas, use_seed='auto'):
+def state_from_ansatz(ansatz, thetas):
     """
     Build statevector from ansatz parameters.
-    use_seed: 'auto' (default), 'none', 'neel', or a QuantumCircuit.
-      - 'auto': Néel seed only for pure spin (J1–J2) cases; no seed for KMH/fermion cases.
-      - 'none': no seed for any case.
-      - 'neel': force Néel seed (qubit count must match #sites).
-      - QuantumCircuit: compose that circuit before the ansatz.
+    Seeding policy (replaces all previous options):
+      - Spin-only (1 qubit/site; e.g., SpinJ1J2SymAnsatz): use triad-weighted seed (Tiling A).
+      - Otherwise (KMH fermionic or hybrid): no seed (|0...0⟩).
     """
     circ = ansatz.build(thetas)
-    if use_seed == 'none':
-        base = QuantumCircuit(circ.num_qubits)
-    elif use_seed == 'neel':
-        base = neel_seed(ansatz.pos)
-        if base.num_qubits != circ.num_qubits:
-            raise ValueError("neel_seed used but qubit count mismatch with ansatz circuit.")
-    elif use_seed == 'auto':
-        if getattr(ansatz, 'spin_only_flag', False) and not getattr(ansatz, 'fermion_only_flag', False):
-            base = neel_seed(ansatz.pos)
-        elif getattr(ansatz, 'fermion_only_flag', False) and not getattr(ansatz, 'spin_only_flag', False):
-            # ★ 여기 추가: KMH(전자) 전용 시드 = half filling
-            base = fermion_half_filling_seed(ansatz, pattern="sz0")
-        else:
-            base = QuantumCircuit(circ.num_qubits)
-    else:
-        base = use_seed
+    # default: no seed
+    base = QuantumCircuit(circ.num_qubits)
+    # spin-only detection via flags used in our builders
+    if getattr(ansatz, 'spin_only_flag', False) and not getattr(ansatz, 'fermion_only_flag', False):
+        # triad-weighted Heisenberg seed on 1 qubit/site
+        seed = build_tri_seed_circuit_tbweighted(
+            ansatz.pos, getattr(ansatz, 'edges', []),
+            Delta=1.0, phi_total=np.pi/2, pick='ground',
+            leftover_mode='Ry', eps=0.2, base='neel'
+        )
+        # safety: sizes must match (spin-only should have n_qubits == #sites)
+        if seed.num_qubits != circ.num_qubits:
+            raise ValueError(f"Triad seed qubit mismatch: seed {seed.num_qubits} vs circuit {circ.num_qubits}")
+        base = seed
     circ = base.compose(circ)
     return Statevector.from_label('0'*circ.num_qubits).evolve(circ)
 
@@ -824,6 +788,102 @@ def overlaps_squared(sv: Statevector, prev_states: List[Statevector]) -> List[fl
     return vals
 
 # ---- Spin-1/2 operators on 1 qubit/site (Heisenberg space) ----
+# ---------- Triad-weighted initial seed (replaces previous seed logic) ----------
+def triads_tilingA_centered(pos):
+    """
+    Return non-overlapping triads as (leg1, center, leg2) for L=1,2,4 layouts.
+    Tiling A (no shared sites). Leftover sites are returned separately.
+    """
+    n = len(pos)
+    if n == 8:     # L=1
+        triads = [(1,0,3), (6,7,4)]   # centers: 0,7
+    elif n == 13:  # L=2
+        triads = [(1,0,5), (10,9,6), (3,4,7)]  # centers: 0,9,4
+    elif n == 21:  # L=4
+        triads = [(1,0,5), (3,4,7), (10,11,6), (17,16,13), (19,20,15)]
+    else:
+        raise ValueError("Unknown lattice size for tiling A (supported: L=1,2,4).")
+    used = set(u for tri in triads for u in tri)
+    leftovers = sorted(set(pos.keys()) - used)
+    return triads, leftovers
+
+def triad_tb_eigvec(Delta=1.0, pick='ground'):
+    """
+    Closed-form eigenvectors of 3×3 'TB-like' triad matrix:
+       H = I + Delta * [[0,1,0],[1,0,1],[0,1,0]]  on (leg1, center, leg2).
+    Returns (eigenvalue, normalized eigenvector).
+    pick ∈ {'ground','mid','max'}.
+    """
+    vecs = np.array([
+        [ 0.5,           1/np.sqrt(2),  0.5          ],  # leg1
+        [-np.sqrt(2)/2,  0.0,           np.sqrt(2)/2 ],  # center
+        [ 0.5,          -1/np.sqrt(2),  0.5          ],  # leg2
+    ], dtype=float)
+    evals = np.array([1 - np.sqrt(2)*Delta, 1.0, 1 + np.sqrt(2)*Delta], dtype=float)
+    if pick in ('ground','min'):
+        idx = 0
+    elif pick in ('mid','middle'):
+        idx = 1
+    elif pick in ('max','top'):
+        idx = 2
+    else:
+        raise ValueError("pick ∈ {'ground','mid','max'}")
+    return evals[idx], vecs[:, idx]
+
+def build_tri_seed_circuit_tbweighted(
+        pos, edges, Delta=1.0, phi_total=np.pi/2, pick='ground',
+        leftover_mode='AFM', eps=0.2, base='neel'):
+    """
+    Construct a spin-only seed circuit on 1 qubit/site using triad-weighted Heisenberg entanglers.
+    For each triad (leg1,center,leg2), obtain eigenvector v=(w1,wc,w2), and split total angle:
+        φ_ab = sgn(w1*wc) * phi_total * |w1*wc| / (|w1*wc|+|w2*wc|)
+        φ_cb = sgn(w2*wc) * phi_total * |w2*wc| / (|w1*wc|+|w2*wc|)
+    Apply U = exp[-i φ (XX+YY+ZZ)/4] on (leg1,center) and (leg2,center).
+    leftovers: 'AFM' (do nothing beyond Néel) or 'Ry' (small Ry on leftovers).
+    """
+    triads, leftovers = triads_tilingA_centered(pos)
+    n_sites = len(pos)
+    qc = QuantumCircuit(n_sites, name="tri_seed_tbweighted")
+
+    # prepare S^z sector
+    if base == 'neel':
+        for q in sorted(pos.keys())[::2]:
+            qc.x(q)
+    elif base == 'none':
+        pass
+    else:
+        raise ValueError("base must be 'neel' or 'none'")
+
+    # local eigenvector weights → pair angles
+    _, v = triad_tb_eigvec(Delta=Delta, pick=pick)
+    w1, wc, w2 = [float(x) for x in v]
+    s1 = np.sign(w1*wc); s2 = np.sign(w2*wc)
+    denom = abs(w1*wc) + abs(w2*wc)
+    a1 = 0.0 if denom==0 else s1 * phi_total * (abs(w1*wc)/denom)
+    a2 = 0.0 if denom==0 else s2 * phi_total * (abs(w2*wc)/denom)
+
+    # helper to apply Heisenberg pair on sites (i,j)
+    sites_sorted = sorted(pos.keys())
+    site_index = {s: k for k, s in enumerate(sites_sorted)}
+    def apply_pair(i_site_id, j_site_id, phi):
+        a = site_index[i_site_id]; b = site_index[j_site_id]
+        for ax in 'XYZ':
+            lbl = _pauli_label_twoq(n_sites, a, b, ax)
+            evolve_pauli_string(qc, lbl, phi/4.0)
+
+    for (leg1, center, leg2) in triads:
+        apply_pair(leg1, center, a1)
+        apply_pair(leg2, center, a2)
+
+    if leftover_mode.upper() == 'AFM':
+        pass
+    elif leftover_mode.upper() == 'RY':
+        for j in leftovers:
+            qc.ry(float(eps), j)
+    else:
+        raise ValueError("leftover_mode must be 'AFM' or 'Ry'")
+    return qc
+
 def _pauli_label_twoq(n_sites: int, i_site: int, j_site: int, axis: str) -> str:
     """
     Return little-endian Pauli label with 'axis' on sites i,j.
@@ -879,7 +939,7 @@ def vqd_solve(ansatz,
 
         def cost_fn(theta):
             theta = np.asarray(theta, dtype=float)
-            sv = state_from_ansatz(ansatz, theta, use_seed='auto')
+            sv = state_from_ansatz(ansatz, theta)
             E = expectation_sparse(sv, H)
             ovs = overlaps_squared(sv, prev_states)
             penalty = beta * sum(ovs)
@@ -896,7 +956,7 @@ def vqd_solve(ansatz,
                        options={"maxiter": maxiter, "disp": False})
 
         theta_opt = np.asarray(opt.x, dtype=float)
-        sv_opt = state_from_ansatz(ansatz, theta_opt, use_seed='auto')
+        sv_opt = state_from_ansatz(ansatz, theta_opt)
         E_opt  = expectation_sparse(sv_opt, H)
 
         results["energies"].append(E_opt)
@@ -935,7 +995,7 @@ def vqd_solve_restarts(ansatz,
     def one_opt(x0):
         hist = {"cost": [], "E": [], "overlaps": []}
         def cost_fn(theta):
-            sv = state_from_ansatz(ansatz, theta, use_seed='auto')
+            sv = state_from_ansatz(ansatz, theta)
             E = expectation_sparse(sv, H)
             ovs = overlaps_squared(sv, prev_states)
             return_val = E + beta * sum(ovs)
@@ -943,7 +1003,7 @@ def vqd_solve_restarts(ansatz,
             return return_val
         opt = minimize(cost_fn, x0, method=method, options={"maxiter": maxiter, "disp": False})
         theta_opt = np.asarray(opt.x, float)
-        sv_opt = state_from_ansatz(ansatz, theta_opt, use_seed='auto')
+        sv_opt = state_from_ansatz(ansatz, theta_opt)
         E_opt  = expectation_sparse(sv_opt, H)
         return E_opt, sv_opt, theta_opt, hist
 
@@ -982,6 +1042,48 @@ def vqd_solve_restarts(ansatz,
             print(f"[VQD*] level {m}: E = {E_opt:.8f} (best of {n_restarts} starts)")
     return results
 
+# --- Convergence plotting helpers (iteration-wise energy/cost and depth sweep) ---
+
+def plot_vqd_iteration_convergence(res, title=None):
+    """Plot per-level energy and cost vs iteration to show convergence."""
+    fig, axs = plt.subplots(1, 2, figsize=(10, 3.5))
+    for m, hist in enumerate(res["hist"]):
+        E = np.asarray(hist["E"], float)
+        C = np.asarray(hist["cost"], float)
+        axs[0].plot(E, label=f"level {m}")
+        axs[1].plot(C, label=f"level {m}")
+    axs[0].set_title("Energy vs iteration"); axs[0].set_xlabel("iter"); axs[0].set_ylabel("E")
+    axs[1].set_title("Cost vs iteration");   axs[1].set_xlabel("iter"); axs[1].set_ylabel("E + β·overlaps")
+    for ax in axs: ax.legend()
+    if title: fig.suptitle(title)
+    plt.tight_layout(); plt.show()
+
+def sweep_depth_energy(build_ansatz_fn, build_H_fn, reps_list, *,
+                       k_levels=3, beta=30.0, maxiter=400, method="Nelder-Mead",
+                       n_restarts=8, title=None):
+    """
+    Vary ansatz depth (reps) and plot E0, E1, ..., up to k_levels-1.
+    `build_ansatz_fn(p)` must return an ansatz with reps=p.
+    `build_H_fn()` must return the Hamiltonian (SparsePauliOp).
+    """
+    E_levels = [[] for _ in range(k_levels)]
+    for p in reps_list:
+        ans = build_ansatz_fn(p)
+        H   = build_H_fn()
+        res = vqd_solve_restarts(ans, H, k_levels=k_levels, beta=beta,
+                                 maxiter=maxiter, method=method,
+                                 n_restarts=n_restarts, verbose=False)
+        for m in range(k_levels):
+            E_levels[m].append(float(res["energies"][m]))
+    # plot
+    plt.figure(figsize=(6,3.5))
+    for m, Em in enumerate(E_levels):
+        plt.plot(reps_list, Em, '-o', label=f"E{m}")
+    plt.xlabel("reps (ansatz depth)"); plt.ylabel("Energy")
+    if title: plt.title(title)
+    plt.legend(); plt.tight_layout(); plt.show()
+    return E_levels
+
 def measure_SdotS_pairs(state: Statevector,
                         pos: Dict[int, Tuple[float,float]],
                         pairs: List[Tuple[int,int]]):
@@ -1019,7 +1121,7 @@ def spin_structure_factor(state: Statevector,
             val += phase * ev
     return float(np.real(val)/N)
 
-# (네가 이미 만든) L=1 좌표/엣지
+# 사용 예 — L=1에서 J1–J2(스핀)만 보고 VQD로 E₀,E₁
 pos1, E1 = lieb_L1()  # 반드시 (pos: dict, edges: list) 반환하도록 되어 있어야 함
 
 ans_spin = SpinJ1J2SymAnsatz(pos1, E1, J1=1.0, J2=0.3, reps=2)
@@ -1045,6 +1147,7 @@ pairs = [(0,1), (2,4), (3,5), (6,7), (1,3), (4,6)]
 sdots = measure_SdotS_pairs(gs, pos1, pairs)
 print(sdots)
 
+# 사용 예 — L=1에서 KMH(전자)만 보고 VQD로 E₀,E₁
 # 전자 전용 ansatz: KMH 파라미터만
 ans_kmh = HybridVQDAnsatz(
     pos1, E1,
@@ -1116,3 +1219,34 @@ plot_spin_scan(scan_L2)
 
 scan_L4 = run_spin_scan(pos4, E4, J1=1.0, J2_list=np.linspace(0,0.6,13), reps=2)
 plot_spin_scan(scan_L4)
+
+# ===== Convergence demos (Notebook-style) =====
+# (A) Spin J1–J2 (L=1): iteration convergence + depth sweep
+H_spin_demo, _ = build_J1J2_spin_pauli(pos1, E1, J1=1.0, J2=0.3)
+ans_spin_demo  = SpinJ1J2SymAnsatz(pos1, E1, J1=1.0, J2=0.3, reps=2)
+res_spin_demo  = vqd_solve_restarts(ans_spin_demo, H_spin_demo, k_levels=3,
+                                    beta=30.0, maxiter=500,
+                                    method="Nelder-Mead", n_restarts=8, verbose=True)
+plot_vqd_iteration_convergence(res_spin_demo, title="J1–J2 (L=1): iteration convergence")
+_ = sweep_depth_energy(
+    build_ansatz_fn=lambda p: SpinJ1J2SymAnsatz(pos1, E1, J1=1.0, J2=0.3, reps=p),
+    build_H_fn      =lambda   : build_J1J2_spin_pauli(pos1, E1, J1=1.0, J2=0.3)[0],
+    reps_list=[1,2,3,4],
+    k_levels=3, beta=30.0, maxiter=400, method="Nelder-Mead", n_restarts=6,
+    title="J1–J2 (L=1): Energies vs ansatz depth"
+)
+
+# (B) KMH (L=1, fermion-only): iteration convergence + depth sweep (lighter settings)
+H_kmh_demo, _ = build_KMH_pauli(pos1, E1, t=1.0, tp=0.2, lambda_SO=0.1, U=2.0)
+ans_kmh_demo  = HybridVQDAnsatz(pos1, E1, t=1.0, tp=0.2, lambda_SO=0.1, U=2.0, reps=2, fermion_only=True)
+res_kmh_demo  = vqd_solve_restarts(ans_kmh_demo, H_kmh_demo, k_levels=3,
+                                   beta=8.0, maxiter=250, method="Nelder-Mead",
+                                   n_restarts=6, verbose=True)
+plot_vqd_iteration_convergence(res_kmh_demo, title="KMH (L=1): iteration convergence")
+_ = sweep_depth_energy(
+    build_ansatz_fn=lambda p: HybridVQDAnsatz(pos1, E1, t=1.0, tp=0.2, lambda_SO=0.1, U=2.0, reps=p, fermion_only=True),
+    build_H_fn      =lambda   : build_KMH_pauli(pos1, E1, t=1.0, tp=0.2, lambda_SO=0.1, U=2.0)[0],
+    reps_list=[1,2,3],
+    k_levels=3, beta=8.0, maxiter=200, method="Nelder-Mead", n_restarts=4,
+    title="KMH (L=1): Energies vs ansatz depth"
+)

@@ -144,7 +144,6 @@ plt.show()
 # JW ordering: mode index = 2*site + spin (spin=0:↑, 1:↓)
 
 # ---------- small graph helpers ----------
-def _sorted_edge(a,b): return (a,b) if a<b else (b,a)
 
 def build_adj(edges):
     from collections import defaultdict
@@ -334,13 +333,17 @@ def build_KMH_pauli(pos, edges, t=1.0, tp=0.0, lambda_SO=0.0, U=0.0):
 def build_J1J2_spin_pauli(pos, edges, J1=1.0, J2=0.0):
     """
     Spin-1/2 Heisenberg on Lieb sites (1 qubit per site):
-      H = J1 ∑_<i,j> (XX+YY+ZZ)/4  + J2 ∑_<<i,j>> (XX+YY+ZZ)/4
+      H = J1 ∑_<i,j> (XX+YY+ZZ)/4  + J2 ∑_{diag NNN} (XX+YY+ZZ)/4
+    J2는 대각선 NNN(↗︎/↙︎, ↖︎/↘︎)만 포함하도록 ansatz와 일치시킨다.
     """
     sites = sorted(pos.keys())
     n = len(sites)
     site_index = {i: idx for idx,i in enumerate(sites)}
     NN = sorted({_sorted_edge(u,v) for u,v in edges})
-    NNN, _ = find_NNN_pairs(edges)
+
+    # Use the orientation-aware split and keep only diagonal NNN for J2
+    J1_h, J1_v, J2_dA, J2_dB = split_J_channels(pos, edges)
+    J2_pairs = sorted(set(J2_dA) | set(J2_dB))
 
     def twoq_axis_label(i_site, j_site, axis):
         s = ['I']*n
@@ -349,14 +352,17 @@ def build_J1J2_spin_pauli(pos, edges, J1=1.0, J2=0.0):
         return ''.join(s)
 
     terms=[]
+    # J1 on all NN
     for (a,b) in NN:
         for ax in 'XYZ':
             terms.append((twoq_axis_label(a,b,ax), J1/4))
-    for (a,b) in NNN:
+    # J2 on diagonal NNN only (consistent with ansatz channels)
+    for (a,b) in J2_pairs:
         for ax in 'XYZ':
             terms.append((twoq_axis_label(a,b,ax), J2/4))
+
     H = SparsePauliOp.from_list(terms).simplify()
-    return H, {"n_qubits": n, "NN": NN, "NNN": NNN}
+    return H, {"n_qubits": n, "NN": NN, "NNN": J2_pairs}
 
 # ================== VQD Ansatz Builder: KMH + J1J2 hybrid (JW mapping) ==================
 # Works with your lieb_L1/L2/L4 (pos, edges). No exotic imports used.
@@ -954,6 +960,59 @@ def vqd_solve_restarts(ansatz,
             print(f"[VQD*] level {m}: E = {E_opt:.8f} (best of {n_restarts} starts)")
     return results
 
+def vqd_auto(ansatz, H, k_levels=3, *,
+             spin_defaults=(dict(beta=30.0, maxiter=500, method="Nelder-Mead", n_restarts=6),
+                            dict(beta=30.0, maxiter=500, method="Nelder-Mead")),
+             fermion_defaults=(dict(beta=8.0,  maxiter=300, method="Nelder-Mead", n_restarts=8),
+                               dict(beta=8.0,  maxiter=300, method="Nelder-Mead")),
+             use_restarts=True, verbose=True):
+    """
+    편의 래퍼:
+      - spin-only ansatz  → spin_defaults (restarts / single-start 설정)
+      - fermion-only ansatz → fermion_defaults
+    use_restarts=False 로 두면 단일 시작 VQD(vqd_solve)로 동작.
+    """
+    is_spin    = getattr(ansatz, 'spin_only_flag', False) and not getattr(ansatz, 'fermion_only_flag', False)
+    is_fermion = getattr(ansatz, 'fermion_only_flag', False) and not getattr(ansatz, 'spin_only_flag', False)
+    if use_restarts:
+        kwargs = (spin_defaults[0] if is_spin else fermion_defaults[0])
+        return vqd_solve_restarts(ansatz, H, k_levels=k_levels, verbose=verbose, **kwargs)
+    else:
+        kwargs = (spin_defaults[1] if is_spin else fermion_defaults[1])
+        return vqd_solve(ansatz, H, k_levels=k_levels, verbose=verbose, **kwargs)
+
+
+def continuation_scan_J2(pos, edges, J1=1.0, J2_grid=np.linspace(0,0.6,13), reps=2,
+                         beta=30.0, maxiter=400, n_restarts=4, method="Nelder-Mead",
+                         k_levels=3, verbose=False):
+    """
+    J2 연속 스캔(웜스타트):
+      - 첫 J2는 평소대로 restarts
+      - 그 다음 J2는 이전 θ를 warm-start로 한 번 빠르게 예열 후 restarts
+    반환: [(J2, res_dict), ...]
+    """
+    results = []
+    prev_theta = None
+
+    for j2 in J2_grid:
+        ans = SpinJ1J2SymAnsatz(pos, edges, J1=J1, J2=j2, reps=reps)
+        Hs, _ = build_J1J2_spin_pauli(pos, edges, J1=J1, J2=j2)
+
+        if prev_theta is None:
+            res = vqd_solve_restarts(ans, Hs, k_levels=k_levels, beta=beta, maxiter=maxiter,
+                                     method=method, n_restarts=n_restarts, verbose=verbose)
+        else:
+            # quick warm-start refinement
+            _ = vqd_solve(ans, Hs, k_levels=k_levels, init_theta=prev_theta,
+                          beta=beta, maxiter=maxiter//2, method=method, verbose=False)
+            # full restarts
+            res = vqd_solve_restarts(ans, Hs, k_levels=k_levels, beta=beta, maxiter=maxiter,
+                                     method=method, n_restarts=n_restarts, verbose=verbose)
+
+        prev_theta = res["params"][0].copy()
+        results.append((j2, res))
+    return results
+
 # --- Convergence plotting helpers (iteration-wise energy/cost and depth sweep) ---
 
 def plot_vqd_iteration_convergence(res, title=None):
@@ -1043,9 +1102,13 @@ NNN_manual = [(1,4),(3,6),(1,3),(4,6)]
 H_spin, _meta = build_J1J2_spin_pauli(pos1, E1, J1=1.0, J2=0.3)
 
 # VQD로 바닥상태/여기상태 몇 개
-res  = vqd_solve_restarts(ans_spin, H_spin, k_levels=3,
-                          beta=30.0, maxiter=500,
-                          method="Nelder-Mead", n_restarts=10, verbose=True)
+res  = vqd_auto(
+    ans_spin, H_spin, k_levels=3, use_restarts=True, verbose=True,
+    spin_defaults=(
+        dict(beta=30.0, maxiter=500, method="Nelder-Mead", n_restarts=10),
+        dict(beta=30.0, maxiter=500, method="Nelder-Mead")
+    )
+)
 print("Energies:", res["energies"])
 
 # 바닥상태 스핀 구조인자 예: M-점 비슷한 q 벡터 (격자 단위에 맞춰 조절)
@@ -1072,10 +1135,14 @@ ans_kmh = HybridVQDAnsatz(
 # 같은 파라미터로 KMH 해밀토니안
 H_kmh, _ = build_KMH_pauli(pos1, E1, t=1.0, tp=0.2, lambda_SO=0.1, U=2.0)
 
-res_e = vqd_solve_restarts(ans_kmh, H_kmh, k_levels=3,
-                           beta=8.0, maxiter=300, method="Nelder-Mead",
-                           n_restarts=8, verbose=True)
-print("KMH energies:", res_e["energies"])
+res_kmh  = vqd_auto(
+    ans_kmh, H_kmh, k_levels=3, use_restarts=True, verbose=True,
+    fermion_defaults=(
+        dict(beta=8.0, maxiter=250, method="Nelder-Mead", n_restarts=6),
+        dict(beta=8.0, maxiter=250, method="Nelder-Mead")
+    )
+)
+print("KMH energies:", res_kmh["energies"])
 # (Optional) Small exact diagonalization for small Pauli Hamiltonians
 def exact_eigs_sparse_pauli(H: SparsePauliOp, max_qubits: int = 12):
     """Return sorted eigenvalues of H (dense ED). Guarded to avoid huge matrices."""

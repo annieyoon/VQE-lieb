@@ -158,14 +158,14 @@ def find_NNN_pairs(edges):
     and list of NNN unordered pairs.
     """
     G = build_adj(edges)
-    NN = { _sorted_edge(u,v) for u,v in edges }
+    NN = { _sort_edge(u,v) for u,v in edges }
     nnn_paths = {}
     for i in G:
         for k in G[i]:
             for j in G[k]:
                 if j == i: 
                     continue
-                ij = _sorted_edge(i,j)
+                ij = _sort_edge(i,j)
                 if ij in NN:       # skip direct NN
                     continue
                 if ij not in nnn_paths:
@@ -282,7 +282,7 @@ def build_KMH_pauli(pos, edges, t=1.0, tp=0.0, lambda_SO=0.0, U=0.0):
     site_index = {i: idx for idx, i in enumerate(sites)}   # compact 0..N-1 if needed
 
     # Build NN/NNN and SOC ν_ij
-    NN = sorted({_sorted_edge(u,v) for u,v in edges})
+    NN = sorted({_sort_edge(u,v) for u,v in edges})
     NNN, nnn_paths = find_NNN_pairs(edges)
     nu = {}
     for (i,j) in NNN:
@@ -339,7 +339,7 @@ def build_J1J2_spin_pauli(pos, edges, J1=1.0, J2=0.0):
     sites = sorted(pos.keys())
     n = len(sites)
     site_index = {i: idx for idx,i in enumerate(sites)}
-    NN = sorted({_sorted_edge(u,v) for u,v in edges})
+    NN = sorted({_sort_edge(u,v) for u,v in edges})
 
     # Use the orientation-aware split and keep only diagonal NNN for J2
     J1_h, J1_v, J2_dA, J2_dB = split_J_channels(pos, edges)
@@ -378,7 +378,7 @@ def build_KMH_groups(pos, edges, t=1.0, tp=0.0, lambda_SO=0.0, U=0.0):
     n_qubits = 2*n_sites
     site_idx = {i: idx for idx,i in enumerate(sites)}
 
-    NN = sorted({_sorted_edge(u,v) for u,v in edges})
+    NN = sorted({_sort_edge(u,v) for u,v in edges})
     NNN, nnn_paths = find_NNN_pairs(edges)
 
     groups = {'TB_NN':[], 'TB_NNN':[], 'SOC':[], 'Hubbard':[]}
@@ -429,7 +429,7 @@ def build_J1J2_groups(pos, edges, J1=0.0, J2=0.0):
     sites = sorted(pos.keys())
     n = len(sites)
     site_idx = {i: idx for idx,i in enumerate(sites)}
-    NN = sorted({_sorted_edge(u,v) for u,v in edges})
+    NN = sorted({_sort_edge(u,v) for u,v in edges})
     NNN, _ = find_NNN_pairs(edges)
 
     def twoq_axis(i_site, j_site, ax):

@@ -919,23 +919,31 @@ def vqd_solve_restarts(ansatz,
                        n_restarts: int = 8,
                        verbose: bool = True):
     """
-    VQD with multi-start per level + monotonicity safeguard.
-    - 각 레벨마다 서로 다른 초기 θ를 n_restarts개 시도하여 최저 에너지 해 채택
-    - 만약 E_m < E_{m-1} (레벨 단조성 위반) 발생 시, 이전 레벨을 해당 θ로 1회 재실행하여 교정
+    VQD with multi-start per level + monotonicity enforcement.
+
+    Changes vs previous version:
+      - Use a local penalty beta_current (start at beta and escalate on demand)
+      - Enforce non-decreasing energy levels by increasing beta when E_m < E_{m-1}
+      - Final post-sort of (energies, states, params, hist) to guarantee E0 ≤ E1 ≤ E2
+
+    Note: This keeps deflation anchors (prev_states) per iteration; post-sort only
+    reorders the returned arrays for convenience of downstream use.
     """
     params_per = ansatz.num_parameters()
     prev_states = []
     results = {"energies": [], "states": [], "params": [], "hist": []}
 
-    def one_opt(x0):
+    def one_opt(x0, beta_current):
         hist = {"cost": [], "E": [], "overlaps": []}
+
         def cost_fn(theta):
             sv = state_from_ansatz(ansatz, theta)
             E = expectation_sparse(sv, H)
             ovs = overlaps_squared(sv, prev_states)
-            return_val = E + beta * sum(ovs)
-            hist["cost"].append(return_val); hist["E"].append(E); hist["overlaps"].append(ovs)
-            return return_val
+            val = E + beta_current * sum(ovs)
+            hist["cost"].append(val); hist["E"].append(E); hist["overlaps"].append(ovs)
+            return val
+
         opt = minimize(cost_fn, x0, method=method, options={"maxiter": maxiter, "disp": False})
         theta_opt = np.asarray(opt.x, float)
         sv_opt = state_from_ansatz(ansatz, theta_opt)
@@ -943,38 +951,47 @@ def vqd_solve_restarts(ansatz,
         return E_opt, sv_opt, theta_opt, hist
 
     for m in range(k_levels):
-        # multi-start pool
+        # initial trials with base beta
+        beta_current = float(beta)
         trials = []
         for _ in range(n_restarts):
             x0 = np.random.uniform(-0.25, 0.25, size=params_per)
-            trials.append(one_opt(x0))
-        trials.sort(key=lambda t: t[0])  # by energy
+            trials.append(one_opt(x0, beta_current))
+        trials.sort(key=lambda t: t[0])
         E_opt, sv_opt, theta_opt, hist = trials[0]
 
-        # monotonicity guard
-        if m > 0 and E_opt < results["energies"][-1] - 1e-8:
-            prev_states.pop()
-            results["energies"].pop(); results["states"].pop(); results["params"].pop(); results["hist"].pop()
-            # re-run previous level once using this theta to align ordering
-            E_fix, sv_fix, th_fix, hist_fix = one_opt(theta_opt.copy())
-            results["energies"].append(E_fix); results["states"].append(sv_fix)
-            results["params"].append(th_fix);  results["hist"].append(hist_fix)
-            prev_states.append(sv_fix)
-            # now re-pick for level m
+        # If this level's energy is below the previous, escalate penalty and retry a few times
+        attempts = 0
+        tol = 1e-8
+        while m > 0 and E_opt < results["energies"][-1] - tol and attempts < 3:
+            beta_current *= 2.0
             trials = []
             for _ in range(n_restarts):
                 x0 = np.random.uniform(-0.25, 0.25, size=params_per)
-                trials.append(one_opt(x0))
+                trials.append(one_opt(x0, beta_current))
             trials.sort(key=lambda t: t[0])
             E_opt, sv_opt, theta_opt, hist = trials[0]
+            attempts += 1
 
         results["energies"].append(E_opt)
         results["states"].append(sv_opt)
         results["params"].append(theta_opt)
         results["hist"].append(hist)
         prev_states.append(sv_opt)
+
         if verbose:
-            print(f"[VQD*] level {m}: E = {E_opt:.8f} (best of {n_restarts} starts)")
+            if m > 0 and E_opt < results["energies"][-2] - tol:
+                print(f"[VQD*] level {m}: E = {E_opt:.8f} (best of {n_restarts} starts)  [warn: still < level {m-1} after {attempts} escalations]")
+            else:
+                print(f"[VQD*] level {m}: E = {E_opt:.8f} (best of {n_restarts} starts)")
+
+    # Final ordering by energy so downstream uses (E0,E1,E2) in ascending order
+    order = np.argsort(results["energies"])
+    results["energies"] = [results["energies"][i] for i in order]
+    results["states"]   = [results["states"][i]   for i in order]
+    results["params"]   = [results["params"][i]   for i in order]
+    results["hist"]     = [results["hist"][i]     for i in order]
+
     return results
 
 def vqd_auto(ansatz, H, k_levels=3, *,
@@ -1206,7 +1223,74 @@ def plot_spin_scan(scan):
     plt.xlabel("J2"); plt.ylabel("S(q)"); plt.title("Spin structure factors"); plt.legend()
     plt.tight_layout(); plt.show()
 
+# ---- Phase-indicator helpers ----
+def analyze_spin_scan(scan, pos):
+    """
+    Analyze a spin-only J2 sweep without recomputing S(q):
+      - uses scan["Sq"] that was already stored by run_spin_scan
+      - returns ΔS = S_stripe - S_neel, gap = E1-E0, and crossing/min-gap info
+    """
+    J2 = np.array(scan["J2"], float)
+    E0 = np.array(scan["E0"], float)
+    E1 = np.array(scan["E1"], float)
+    gap = E1 - E0
+
+    # Use the cached structure factors in scan["Sq"]
+    Spp = np.array(scan["Sq"][(np.pi, np.pi)], float)     # Néel
+    Sp0 = np.array(scan["Sq"][(np.pi, 0.0)],   float)     # stripe-x
+    S0p = np.array(scan["Sq"][(0.0, np.pi)],   float)     # stripe-y
+    Sstripe = np.maximum(Sp0, S0p)
+    dS = Sstripe - Spp
+
+    # Find sign-change crossings of ΔS
+    idx_cross = np.where(np.sign(dS[:-1]) * np.sign(dS[1:]) < 0)[0]
+    J2_cross = [0.5*(J2[i] + J2[i+1]) for i in idx_cross]
+
+    # Gap minimum
+    idx_gapmin = int(np.argmin(gap))
+    J2_gapmin = float(J2[idx_gapmin])
+
+    return {
+        "J2": J2, "E0": E0, "E1": E1, "gap": gap,
+        "S_neel": Spp, "S_stripe": Sstripe, "DeltaS": dS,
+        "J2_cross_candidates": J2_cross,
+        "J2_gapmin": J2_gapmin,
+        "idx_gapmin": idx_gapmin,
+        "idx_cross": idx_cross
+    }
+
+def plot_phase_indicators(scan, analysis, title=None):
+    """
+    Plot ΔS(J2) and gap(J2) with vertical markers at the crossing candidates and gap minimum.
+    """
+    J2 = analysis["J2"]
+    dS = analysis["DeltaS"]
+    gap = analysis["gap"]
+    J2_cross = analysis["J2_cross_candidates"]
+    J2_gapmin = analysis["J2_gapmin"]
+
+    fig, axs = plt.subplots(1, 2, figsize=(10, 3.5))
+
+    # ΔS
+    axs[0].plot(J2, dS, '-o')
+    axs[0].axhline(0.0, linewidth=1)
+    for x in J2_cross:
+        axs[0].axvline(x, linestyle='--', linewidth=1)
+    axs[0].set_title("ΔS = S_stripe − S_Néel")
+    axs[0].set_xlabel("J2"); axs[0].set_ylabel("ΔS")
+
+    # gap
+    axs[1].plot(J2, gap, '-o')
+    axs[1].axvline(J2_gapmin, linestyle='--', linewidth=1)
+    axs[1].set_title("Gap = E1 − E0")
+    axs[1].set_xlabel("J2"); axs[1].set_ylabel("gap")
+
+    if title:
+        fig.suptitle(title)
+    plt.tight_layout(); plt.show()
+
     # L=1, L=2, L=4 순서로 스윕
+
 scan_L1 = run_spin_scan(pos1, E1, J1=1.0, J2_list=np.linspace(0,0.6,13), reps=2)
 plot_spin_scan(scan_L1)
 
@@ -1215,6 +1299,19 @@ plot_spin_scan(scan_L2)
 
 scan_L4 = run_spin_scan(pos4, E4, J1=1.0, J2_list=np.linspace(0,0.6,13), reps=2)
 plot_spin_scan(scan_L4)
+
+# ---- Phase-indicator analysis without recomputing S(q) ----
+ana_L1 = analyze_spin_scan(scan_L1, pos1)
+print("[L=1] J2_cross candidates:", ana_L1["J2_cross_candidates"], "  J2_gapmin:", ana_L1["J2_gapmin"])
+plot_phase_indicators(scan_L1, ana_L1, title="L=1: ΔS & gap")
+
+ana_L2 = analyze_spin_scan(scan_L2, pos2)
+print("[L=2] J2_cross candidates:", ana_L2["J2_cross_candidates"], "  J2_gapmin:", ana_L2["J2_gapmin"])
+plot_phase_indicators(scan_L2, ana_L2, title="L=2: ΔS & gap")
+
+ana_L4 = analyze_spin_scan(scan_L4, pos4)
+print("[L=4] J2_cross candidates:", ana_L4["J2_cross_candidates"], "  J2_gapmin:", ana_L4["J2_gapmin"])
+plot_phase_indicators(scan_L4, ana_L4, title="L=4: ΔS & gap")
 
 # ===== Convergence demos (Notebook-style) =====
 # (A) Spin J1–J2 (L=1): iteration convergence + depth sweep

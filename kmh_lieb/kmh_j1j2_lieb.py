@@ -1114,12 +1114,14 @@ def report_convergence_and_depth(name: str,
     """
     # (i) iteration/cost convergence from the given result
     plot_vqd_iteration_convergence(res_at_reps, title=f"{name}: iteration convergence")
-    # (ii) depth sweep; detect current reps from the ansatz stored in the reused result
-    #     We rely on caller to pass `reuse={p_current: res_at_reps}` below.
-    sweep_depth_energy(build_ansatz_fn, build_H_fn, reps_list,
-                       k_levels=k_levels, title=f"{name}: Energies vs ansatz depth",
-                       reuse={reps_list[reps_list.index(reps_list[0])]: res_at_reps},
-                       **sweep_kwargs)
+
+    # (ii) depth sweep — allow caller to pass `reuse` inside sweep_kwargs
+    reuse_kw = sweep_kwargs.pop("reuse", None)
+    sweep_depth_energy(
+        build_ansatz_fn, build_H_fn, reps_list,
+        k_levels=k_levels, title=f"{name}: Energies vs ansatz depth",
+        reuse=reuse_kw, **sweep_kwargs
+    )
 
 def measure_SdotS_pairs(state: Statevector,
                         pos: Dict[int, Tuple[float,float]],

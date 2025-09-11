@@ -132,12 +132,19 @@ pos1, E1 = lieb_L1()
 pos2, E2 = lieb_L2()
 pos4, E4 = lieb_L4()
 
+
 fig, axs = plt.subplots(1,3, figsize=(12,4))
 plot_lieb(pos1, E1, ax=axs[0], title="L=1")
 plot_lieb(pos2, E2, ax=axs[1], title="L=2")
 plot_lieb(pos4, E4, ax=axs[2], title="L=4")
 plt.tight_layout()
 plt.show()
+
+# ===== RUN CONFIG =====
+RUN_CONVERGENCE_DEMOS = True       # run quick convergence demos first
+RUN_SPIN_SCANS         = True       # run expensive J2 scans (L=1,2,4)
+RUN_CONVERGENCE_AT_END = False      # optionally re-run demos at the end
+# ======================
 
 # ========= Hamiltonian builders for Lieb clusters (KMH + optional J1-J2) =========
 # Requires: the pos, edges from your lieb_L1/L2/L4 functions.
@@ -1289,57 +1296,91 @@ def plot_phase_indicators(scan, analysis, title=None):
         fig.suptitle(title)
     plt.tight_layout(); plt.show()
 
+# ===== Quick convergence demos (run early) =====
+if RUN_CONVERGENCE_DEMOS:
+    # (A) Spin J1–J2 (L=1): iteration convergence + depth sweep
+    H_spin_demo, _ = build_J1J2_spin_pauli(pos1, E1, J1=1.0, J2=0.3)
+    ans_spin_demo  = SpinJ1J2SymAnsatz(pos1, E1, J1=1.0, J2=0.3, reps=2)
+    res_spin_demo  = vqd_solve_restarts(ans_spin_demo, H_spin_demo, k_levels=3,
+                                        beta=30.0, maxiter=500,
+                                        method="Nelder-Mead", n_restarts=8, verbose=True)
+    plot_vqd_iteration_convergence(res_spin_demo, title="J1–J2 (L=1): iteration convergence")
+    _ = sweep_depth_energy(
+        build_ansatz_fn=lambda p: SpinJ1J2SymAnsatz(pos1, E1, J1=1.0, J2=0.3, reps=p),
+        build_H_fn      =lambda   : build_J1J2_spin_pauli(pos1, E1, J1=1.0, J2=0.3)[0],
+        reps_list=[1,2,3,4],
+        k_levels=3, beta=30.0, maxiter=400, method="Nelder-Mead", n_restarts=6,
+        title="J1–J2 (L=1): Energies vs ansatz depth"
+    )
+
+    # (B) KMH (L=1, fermion-only): iteration convergence + depth sweep (lighter settings)
+    H_kmh_demo, _ = build_KMH_pauli(pos1, E1, t=1.0, tp=0.2, lambda_SO=0.1, U=2.0)
+    ans_kmh_demo  = HybridVQDAnsatz(pos1, E1, t=1.0, tp=0.2, lambda_SO=0.1, U=2.0, reps=2, fermion_only=True)
+    res_kmh_demo  = vqd_solve_restarts(ans_kmh_demo, H_kmh_demo, k_levels=3,
+                                       beta=8.0, maxiter=250, method="Nelder-Mead",
+                                       n_restarts=6, verbose=True)
+    plot_vqd_iteration_convergence(res_kmh_demo, title="KMH (L=1): iteration convergence")
+    _ = sweep_depth_energy(
+        build_ansatz_fn=lambda p: HybridVQDAnsatz(pos1, E1, t=1.0, tp=0.2, lambda_SO=0.1, U=2.0, reps=p, fermion_only=True),
+        build_H_fn      =lambda   : build_KMH_pauli(pos1, E1, t=1.0, tp=0.2, lambda_SO=0.1, U=2.0)[0],
+        reps_list=[1,2,3],
+        k_levels=3, beta=8.0, maxiter=200, method="Nelder-Mead", n_restarts=4,
+        title="KMH (L=1): Energies vs ansatz depth"
+    )
+
+# ===== J2 scans (can be slow) =====
+if RUN_SPIN_SCANS:
     # L=1, L=2, L=4 순서로 스윕
+    scan_L1 = run_spin_scan(pos1, E1, J1=1.0, J2_list=np.linspace(0,0.6,13), reps=2)
+    plot_spin_scan(scan_L1)
 
-scan_L1 = run_spin_scan(pos1, E1, J1=1.0, J2_list=np.linspace(0,0.6,13), reps=2)
-plot_spin_scan(scan_L1)
+    scan_L2 = run_spin_scan(pos2, E2, J1=1.0, J2_list=np.linspace(0,0.6,13), reps=2)
+    plot_spin_scan(scan_L2)
 
-scan_L2 = run_spin_scan(pos2, E2, J1=1.0, J2_list=np.linspace(0,0.6,13), reps=2)
-plot_spin_scan(scan_L2)
+    scan_L4 = run_spin_scan(pos4, E4, J1=1.0, J2_list=np.linspace(0,0.6,13), reps=2)
+    plot_spin_scan(scan_L4)
 
-scan_L4 = run_spin_scan(pos4, E4, J1=1.0, J2_list=np.linspace(0,0.6,13), reps=2)
-plot_spin_scan(scan_L4)
+    # ---- Phase-indicator analysis without recomputing S(q) ----
+    ana_L1 = analyze_spin_scan(scan_L1, pos1)
+    print("[L=1] J2_cross candidates:", ana_L1["J2_cross_candidates"], "  J2_gapmin:", ana_L1["J2_gapmin"])
+    plot_phase_indicators(scan_L1, ana_L1, title="L=1: ΔS & gap")
 
-# ---- Phase-indicator analysis without recomputing S(q) ----
-ana_L1 = analyze_spin_scan(scan_L1, pos1)
-print("[L=1] J2_cross candidates:", ana_L1["J2_cross_candidates"], "  J2_gapmin:", ana_L1["J2_gapmin"])
-plot_phase_indicators(scan_L1, ana_L1, title="L=1: ΔS & gap")
+    ana_L2 = analyze_spin_scan(scan_L2, pos2)
+    print("[L=2] J2_cross candidates:", ana_L2["J2_cross_candidates"], "  J2_gapmin:", ana_L2["J2_gapmin"])
+    plot_phase_indicators(scan_L2, ana_L2, title="L=2: ΔS & gap")
 
-ana_L2 = analyze_spin_scan(scan_L2, pos2)
-print("[L=2] J2_cross candidates:", ana_L2["J2_cross_candidates"], "  J2_gapmin:", ana_L2["J2_gapmin"])
-plot_phase_indicators(scan_L2, ana_L2, title="L=2: ΔS & gap")
+    ana_L4 = analyze_spin_scan(scan_L4, pos4)
+    print("[L=4] J2_cross candidates:", ana_L4["J2_cross_candidates"], "  J2_gapmin:", ana_L4["J2_gapmin"])
+    plot_phase_indicators(scan_L4, ana_L4, title="L=4: ΔS & gap")
 
-ana_L4 = analyze_spin_scan(scan_L4, pos4)
-print("[L=4] J2_cross candidates:", ana_L4["J2_cross_candidates"], "  J2_gapmin:", ana_L4["J2_gapmin"])
-plot_phase_indicators(scan_L4, ana_L4, title="L=4: ΔS & gap")
+# ===== Convergence demos (Notebook-style, optional at end) =====
+if RUN_CONVERGENCE_AT_END:
+    # (A) Spin J1–J2 (L=1): iteration convergence + depth sweep
+    H_spin_demo, _ = build_J1J2_spin_pauli(pos1, E1, J1=1.0, J2=0.3)
+    ans_spin_demo  = SpinJ1J2SymAnsatz(pos1, E1, J1=1.0, J2=0.3, reps=2)
+    res_spin_demo  = vqd_solve_restarts(ans_spin_demo, H_spin_demo, k_levels=3,
+                                        beta=30.0, maxiter=500,
+                                        method="Nelder-Mead", n_restarts=8, verbose=True)
+    plot_vqd_iteration_convergence(res_spin_demo, title="J1–J2 (L=1): iteration convergence")
+    _ = sweep_depth_energy(
+        build_ansatz_fn=lambda p: SpinJ1J2SymAnsatz(pos1, E1, J1=1.0, J2=0.3, reps=p),
+        build_H_fn      =lambda   : build_J1J2_spin_pauli(pos1, E1, J1=1.0, J2=0.3)[0],
+        reps_list=[1,2,3,4],
+        k_levels=3, beta=30.0, maxiter=400, method="Nelder-Mead", n_restarts=6,
+        title="J1–J2 (L=1): Energies vs ansatz depth"
+    )
 
-# ===== Convergence demos (Notebook-style) =====
-# (A) Spin J1–J2 (L=1): iteration convergence + depth sweep
-H_spin_demo, _ = build_J1J2_spin_pauli(pos1, E1, J1=1.0, J2=0.3)
-ans_spin_demo  = SpinJ1J2SymAnsatz(pos1, E1, J1=1.0, J2=0.3, reps=2)
-res_spin_demo  = vqd_solve_restarts(ans_spin_demo, H_spin_demo, k_levels=3,
-                                    beta=30.0, maxiter=500,
-                                    method="Nelder-Mead", n_restarts=8, verbose=True)
-plot_vqd_iteration_convergence(res_spin_demo, title="J1–J2 (L=1): iteration convergence")
-_ = sweep_depth_energy(
-    build_ansatz_fn=lambda p: SpinJ1J2SymAnsatz(pos1, E1, J1=1.0, J2=0.3, reps=p),
-    build_H_fn      =lambda   : build_J1J2_spin_pauli(pos1, E1, J1=1.0, J2=0.3)[0],
-    reps_list=[1,2,3,4],
-    k_levels=3, beta=30.0, maxiter=400, method="Nelder-Mead", n_restarts=6,
-    title="J1–J2 (L=1): Energies vs ansatz depth"
-)
-
-# (B) KMH (L=1, fermion-only): iteration convergence + depth sweep (lighter settings)
-H_kmh_demo, _ = build_KMH_pauli(pos1, E1, t=1.0, tp=0.2, lambda_SO=0.1, U=2.0)
-ans_kmh_demo  = HybridVQDAnsatz(pos1, E1, t=1.0, tp=0.2, lambda_SO=0.1, U=2.0, reps=2, fermion_only=True)
-res_kmh_demo  = vqd_solve_restarts(ans_kmh_demo, H_kmh_demo, k_levels=3,
-                                   beta=8.0, maxiter=250, method="Nelder-Mead",
-                                   n_restarts=6, verbose=True)
-plot_vqd_iteration_convergence(res_kmh_demo, title="KMH (L=1): iteration convergence")
-_ = sweep_depth_energy(
-    build_ansatz_fn=lambda p: HybridVQDAnsatz(pos1, E1, t=1.0, tp=0.2, lambda_SO=0.1, U=2.0, reps=p, fermion_only=True),
-    build_H_fn      =lambda   : build_KMH_pauli(pos1, E1, t=1.0, tp=0.2, lambda_SO=0.1, U=2.0)[0],
-    reps_list=[1,2,3],
-    k_levels=3, beta=8.0, maxiter=200, method="Nelder-Mead", n_restarts=4,
-    title="KMH (L=1): Energies vs ansatz depth"
-)
+    # (B) KMH (L=1, fermion-only): iteration convergence + depth sweep (lighter settings)
+    H_kmh_demo, _ = build_KMH_pauli(pos1, E1, t=1.0, tp=0.2, lambda_SO=0.1, U=2.0)
+    ans_kmh_demo  = HybridVQDAnsatz(pos1, E1, t=1.0, tp=0.2, lambda_SO=0.1, U=2.0, reps=2, fermion_only=True)
+    res_kmh_demo  = vqd_solve_restarts(ans_kmh_demo, H_kmh_demo, k_levels=3,
+                                       beta=8.0, maxiter=250, method="Nelder-Mead",
+                                       n_restarts=6, verbose=True)
+    plot_vqd_iteration_convergence(res_kmh_demo, title="KMH (L=1): iteration convergence")
+    _ = sweep_depth_energy(
+        build_ansatz_fn=lambda p: HybridVQDAnsatz(pos1, E1, t=1.0, tp=0.2, lambda_SO=0.1, U=2.0, reps=p, fermion_only=True),
+        build_H_fn      =lambda   : build_KMH_pauli(pos1, E1, t=1.0, tp=0.2, lambda_SO=0.1, U=2.0)[0],
+        reps_list=[1,2,3],
+        k_levels=3, beta=8.0, maxiter=200, method="Nelder-Mead", n_restarts=4,
+        title="KMH (L=1): Energies vs ansatz depth"
+    )

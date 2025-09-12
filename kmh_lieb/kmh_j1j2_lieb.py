@@ -1346,3 +1346,18 @@ def plot_phase_indicators(scan, analysis, title=None):
     if title:
         fig.suptitle(title)
     plt.tight_layout(); plt.show()
+
+# ===== Spin-only J2 sweep + phase indicators (L=1) =====
+J2_list = np.linspace(0.0, 0.6, 13)  # 0,0.05,...,0.6
+scan_L1 = run_spin_scan(
+    pos1, E1,
+    J1=1.0, J2_list=J2_list, reps=2,
+    beta=30.0, maxiter=500, n_restarts=8, method="Nelder-Mead",
+    q_points=((np.pi, np.pi), (np.pi, 0.0), (0.0, np.pi))
+)
+plot_spin_scan(scan_L1)
+
+ana_L1 = analyze_spin_scan(scan_L1, pos1)
+print("cross candidates (ΔS zero-crossings) @ J2 ≈", ana_L1["J2_cross_candidates"])
+print("min-gap at J2 ≈", ana_L1["J2_gapmin"])
+plot_phase_indicators(scan_L1, ana_L1, title="L=1 spin-only phase indicators")

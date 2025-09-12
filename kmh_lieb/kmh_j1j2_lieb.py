@@ -1160,81 +1160,178 @@ def spin_structure_factor(state: Statevector,
             val += phase * ev
     return float(np.real(val)/N)
 
-# 사용 예 — L=1에서 J1–J2(스핀)만 보고 VQD로 E₀,E₁
-pos1, E1 = lieb_L1()  # 반드시 (pos: dict, edges: list) 반환하도록 되어 있어야 함
-
-ans_spin = SpinJ1J2SymAnsatz(pos1, E1, J1=1.0, J2=0.3, reps=2)
-
-# 스핀 해밀토니안 (같은 파라미터로 생성)
-NNN_manual = [(1,4),(3,6),(1,3),(4,6)]
-H_spin, _meta = build_J1J2_spin_pauli(pos1, E1, J1=1.0, J2=0.3)
-
-# VQD로 바닥상태/여기상태 몇 개
-res  = vqd_auto(
-    ans_spin, H_spin, k_levels=3, use_restarts=True, verbose=True,
-    spin_defaults=(
-        dict(beta=30.0, maxiter=500, method="Nelder-Mead", n_restarts=10),
-        dict(beta=30.0, maxiter=500, method="Nelder-Mead")
+# ===== Demo wrapper (no auto-exec): L=1 spin J1–J2 energies + convergence =====
+def demo_spin_L1(J1=1.0, J2=0.3, reps=2):
+    ans_spin = SpinJ1J2SymAnsatz(pos1, E1, J1=J1, J2=J2, reps=reps)
+    H_spin, _ = build_J1J2_spin_pauli(pos1, E1, J1=J1, J2=J2)
+    res  = vqd_auto(
+        ans_spin, H_spin, k_levels=3, use_restarts=True, verbose=True,
+        spin_defaults=(
+            dict(beta=30.0, maxiter=500, method="Nelder-Mead", n_restarts=10),
+            dict(beta=30.0, maxiter=500, method="Nelder-Mead")
+        )
     )
-)
-print("Energies:", res["energies"])
-
-# 바닥상태 스핀 구조인자 예: M-점 비슷한 q 벡터 (격자 단위에 맞춰 조절)
-gs = res["states"][0]
-# 대충 qx=pi, qy=pi 같은 점 (작은 클러스터라 연속 q가 아니라 샘플 q로 본다)
-Sq = spin_structure_factor(gs, pos1, qvec=(np.pi, np.pi))
-print("S(q=pi,pi) =", Sq)
-
-# 근접/차근접 쌍 상관 <S·S> 출력
-pairs = [(0,1), (2,4), (3,5), (6,7), (1,3), (4,6)]
-sdots = measure_SdotS_pairs(gs, pos1, pairs)
-print(sdots)
-
-# --- Convergence report (reusing the result we just computed) ---
-current_reps_spin = ans_spin.reps
-report_convergence_and_depth(
-    name="J1–J2 (L=1)",
-    res_at_reps=res,
-    build_ansatz_fn=lambda p: SpinJ1J2SymAnsatz(pos1, E1, J1=1.0, J2=0.3, reps=p),
-    build_H_fn=lambda: H_spin,
-    reps_list=[1,2,3,4],
-    k_levels=3,
-    sweep_kwargs=dict(beta=30.0, maxiter=400, method="Nelder-Mead", n_restarts=6, reuse={current_reps_spin: res})
-)
-
-# 사용 예 — L=1에서 KMH(전자)만 보고 VQD로 E₀,E₁
-# 전자 전용 ansatz: KMH 파라미터만
-ans_kmh = HybridVQDAnsatz(
-    pos1, E1,
-    t=1.0, tp=0.2, lambda_SO=0.1, U=2.0,   # KMH ON
-    J1=0.0, J2=0.0,                         # 스핀 OFF
-    reps=2,
-    fermion_only=True
-)
-
-# 같은 파라미터로 KMH 해밀토니안
-H_kmh, _ = build_KMH_pauli(pos1, E1, t=1.0, tp=0.2, lambda_SO=0.1, U=2.0)
-
-res_kmh  = vqd_auto(
-    ans_kmh, H_kmh, k_levels=3, use_restarts=True, verbose=True,
-    fermion_defaults=(
-        dict(beta=8.0, maxiter=250, method="Nelder-Mead", n_restarts=6),
-        dict(beta=8.0, maxiter=250, method="Nelder-Mead")
+    print("Energies:", res["energies"])
+    gs = res["states"][0]
+    Sq = spin_structure_factor(gs, pos1, qvec=(np.pi, np.pi))
+    print("S(q=pi,pi) =", Sq)
+    pairs = [(0,1), (2,4), (3,5), (6,7), (1,3), (4,6)]
+    sdots = measure_SdotS_pairs(gs, pos1, pairs)
+    print(sdots)
+    current_reps_spin = ans_spin.reps
+    report_convergence_and_depth(
+        name="J1–J2 (L=1)",
+        res_at_reps=res,
+        build_ansatz_fn=lambda p: SpinJ1J2SymAnsatz(pos1, E1, J1=J1, J2=J2, reps=p),
+        build_H_fn=lambda: H_spin,
+        reps_list=[1,2,3,4],
+        k_levels=3,
+        sweep_kwargs=dict(beta=30.0, maxiter=400, method="Nelder-Mead", n_restarts=6, reuse={current_reps_spin: res})
     )
-)
-print("KMH energies:", res_kmh["energies"])
+    return res
 
-# --- Convergence report (KMH) ---
-current_reps_e = ans_kmh.reps
-report_convergence_and_depth(
-    name="KMH (L=1)",
-    res_at_reps=res_kmh,
-    build_ansatz_fn=lambda p: HybridVQDAnsatz(pos1, E1, t=1.0, tp=0.2, lambda_SO=0.1, U=2.0, reps=p, fermion_only=True),
-    build_H_fn=lambda: H_kmh,
-    reps_list=[1,2,3],
-    k_levels=3,
-    sweep_kwargs=dict(beta=8.0, maxiter=200, method="Nelder-Mead", n_restarts=4, reuse={current_reps_e: res_kmh})
-)
+# ===== Demo wrapper (no auto-exec): L=1 KMH (fermion-only) energies + convergence =====
+def demo_kmh_L1(t=1.0, tp=0.2, lambda_SO=0.1, U=2.0, reps=2):
+    ans_kmh = HybridVQDAnsatz(
+        pos1, E1,
+        t=t, tp=tp, lambda_SO=lambda_SO, U=U,
+        J1=0.0, J2=0.0,
+        reps=reps,
+        fermion_only=True
+    )
+    H_kmh, _ = build_KMH_pauli(pos1, E1, t=t, tp=tp, lambda_SO=lambda_SO, U=U)
+    res_kmh  = vqd_auto(
+        ans_kmh, H_kmh, k_levels=3, use_restarts=True, verbose=True,
+        fermion_defaults=(
+            dict(beta=8.0, maxiter=250, method="Nelder-Mead", n_restarts=6),
+            dict(beta=8.0, maxiter=250, method="Nelder-Mead")
+        )
+    )
+    print("KMH energies:", res_kmh["energies"])
+    current_reps_e = ans_kmh.reps
+    report_convergence_and_depth(
+        name="KMH (L=1)",
+        res_at_reps=res_kmh,
+        build_ansatz_fn=lambda p: HybridVQDAnsatz(pos1, E1, t=t, tp=tp, lambda_SO=lambda_SO, U=U, reps=p, fermion_only=True),
+        build_H_fn=lambda: H_kmh,
+        reps_list=[1,2,3],
+        k_levels=3,
+        sweep_kwargs=dict(beta=8.0, maxiter=200, method="Nelder-Mead", n_restarts=4, reuse={current_reps_e: res_kmh})
+    )
+    return res_kmh
+
+# ===== Demo wrappers: L=2/L=4 spin (J1–J2) and KMH (fermion-only) =====
+def demo_spin_L2(J1=1.0, J2=0.30, reps=2):
+    ans_spin = SpinJ1J2SymAnsatz(pos2, E2, J1=J1, J2=J2, reps=reps)
+    H_spin, _ = build_J1J2_spin_pauli(pos2, E2, J1=J1, J2=J2)
+    res  = vqd_auto(
+        ans_spin, H_spin, k_levels=3, use_restarts=True, verbose=True,
+        spin_defaults=(
+            dict(beta=30.0, maxiter=500, method="Nelder-Mead", n_restarts=10),
+            dict(beta=30.0, maxiter=500, method="Nelder-Mead")
+        )
+    )
+    print("Energies (L=2 spin):", res["energies"])
+    gs = res["states"][0]
+    Sq = spin_structure_factor(gs, pos2, qvec=(np.pi, np.pi))
+    print("S(q=pi,pi) [L=2 spin] =", Sq)
+
+    current_reps = ans_spin.reps
+    report_convergence_and_depth(
+        name="J1–J2 (L=2)",
+        res_at_reps=res,
+        build_ansatz_fn=lambda p: SpinJ1J2SymAnsatz(pos2, E2, J1=J1, J2=J2, reps=p),
+        build_H_fn=lambda: H_spin,
+        reps_list=[1,2,3,4],
+        k_levels=3,
+        sweep_kwargs=dict(beta=30.0, maxiter=400, method="Nelder-Mead", n_restarts=6, reuse={current_reps: res})
+    )
+    return res
+
+def demo_kmh_L2(t=1.0, tp=0.2, lambda_SO=0.1, U=2.0, reps=2):
+    ans_kmh = HybridVQDAnsatz(
+        pos2, E2,
+        t=t, tp=tp, lambda_SO=lambda_SO, U=U,
+        J1=0.0, J2=0.0,
+        reps=reps,
+        fermion_only=True
+    )
+    H_kmh, _ = build_KMH_pauli(pos2, E2, t=t, tp=tp, lambda_SO=lambda_SO, U=U)
+    res_kmh  = vqd_auto(
+        ans_kmh, H_kmh, k_levels=3, use_restarts=True, verbose=True,
+        fermion_defaults=(
+            dict(beta=8.0, maxiter=250, method="Nelder-Mead", n_restarts=6),
+            dict(beta=8.0, maxiter=250, method="Nelder-Mead")
+        )
+    )
+    print("KMH energies (L=2):", res_kmh["energies"])
+    current_reps_e = ans_kmh.reps
+    report_convergence_and_depth(
+        name="KMH (L=2)",
+        res_at_reps=res_kmh,
+        build_ansatz_fn=lambda p: HybridVQDAnsatz(pos2, E2, t=t, tp=tp, lambda_SO=lambda_SO, U=U, reps=p, fermion_only=True),
+        build_H_fn=lambda: H_kmh,
+        reps_list=[1,2,3],
+        k_levels=3,
+        sweep_kwargs=dict(beta=8.0, maxiter=200, method="Nelder-Mead", n_restarts=4, reuse={current_reps_e: res_kmh})
+    )
+    return res_kmh
+
+def demo_spin_L4(J1=1.0, J2=0.30, reps=2):
+    ans_spin = SpinJ1J2SymAnsatz(pos4, E4, J1=J1, J2=J2, reps=reps)
+    H_spin, _ = build_J1J2_spin_pauli(pos4, E4, J1=J1, J2=J2)
+    res  = vqd_auto(
+        ans_spin, H_spin, k_levels=3, use_restarts=True, verbose=True,
+        spin_defaults=(
+            dict(beta=30.0, maxiter=500, method="Nelder-Mead", n_restarts=10),
+            dict(beta=30.0, maxiter=500, method="Nelder-Mead")
+        )
+    )
+    print("Energies (L=4 spin):", res["energies"])
+    gs = res["states"][0]
+    Sq = spin_structure_factor(gs, pos4, qvec=(np.pi, np.pi))
+    print("S(q=pi,pi) [L=4 spin] =", Sq)
+
+    current_reps = ans_spin.reps
+    report_convergence_and_depth(
+        name="J1–J2 (L=4)",
+        res_at_reps=res,
+        build_ansatz_fn=lambda p: SpinJ1J2SymAnsatz(pos4, E4, J1=J1, J2=J2, reps=p),
+        build_H_fn=lambda: H_spin,
+        reps_list=[1,2,3,4],
+        k_levels=3,
+        sweep_kwargs=dict(beta=30.0, maxiter=400, method="Nelder-Mead", n_restarts=6, reuse={current_reps: res})
+    )
+    return res
+
+def demo_kmh_L4(t=1.0, tp=0.2, lambda_SO=0.1, U=2.0, reps=2):
+    ans_kmh = HybridVQDAnsatz(
+        pos4, E4,
+        t=t, tp=tp, lambda_SO=lambda_SO, U=U,
+        J1=0.0, J2=0.0,
+        reps=reps,
+        fermion_only=True
+    )
+    H_kmh, _ = build_KMH_pauli(pos4, E4, t=t, tp=tp, lambda_SO=lambda_SO, U=U)
+    res_kmh  = vqd_auto(
+        ans_kmh, H_kmh, k_levels=3, use_restarts=True, verbose=True,
+        fermion_defaults=(
+            dict(beta=8.0, maxiter=250, method="Nelder-Mead", n_restarts=6),
+            dict(beta=8.0, maxiter=250, method="Nelder-Mead")
+        )
+    )
+    print("KMH energies (L=4):", res_kmh["energies"])
+    current_reps_e = ans_kmh.reps
+    report_convergence_and_depth(
+        name="KMH (L=4)",
+        res_at_reps=res_kmh,
+        build_ansatz_fn=lambda p: HybridVQDAnsatz(pos4, E4, t=t, tp=tp, lambda_SO=lambda_SO, U=U, reps=p, fermion_only=True),
+        build_H_fn=lambda: H_kmh,
+        reps_list=[1,2,3],
+        k_levels=3,
+        sweep_kwargs=dict(beta=8.0, maxiter=200, method="Nelder-Mead", n_restarts=4, reuse={current_reps_e: res_kmh})
+    )
+    return res_kmh
 # (Optional) Small exact diagonalization for small Pauli Hamiltonians
 def exact_eigs_sparse_pauli(H: SparsePauliOp, max_qubits: int = 12):
     """Return sorted eigenvalues of H (dense ED). Guarded to avoid huge matrices."""
@@ -1347,17 +1444,143 @@ def plot_phase_indicators(scan, analysis, title=None):
         fig.suptitle(title)
     plt.tight_layout(); plt.show()
 
-# ===== Spin-only J2 sweep + phase indicators (L=1) =====
-J2_list = np.linspace(0.0, 0.6, 13)  # 0,0.05,...,0.6
-scan_L1 = run_spin_scan(
-    pos1, E1,
-    J1=1.0, J2_list=J2_list, reps=2,
-    beta=30.0, maxiter=500, n_restarts=8, method="Nelder-Mead",
-    q_points=((np.pi, np.pi), (np.pi, 0.0), (0.0, np.pi))
-)
-plot_spin_scan(scan_L1)
 
-ana_L1 = analyze_spin_scan(scan_L1, pos1)
-print("cross candidates (ΔS zero-crossings) @ J2 ≈", ana_L1["J2_cross_candidates"])
-print("min-gap at J2 ≈", ana_L1["J2_gapmin"])
-plot_phase_indicators(scan_L1, ana_L1, title="L=1 spin-only phase indicators")
+# ===== Single-lattice spin-only runner (plots + return data), for notebook cells =====
+def run_spin_scan_single(name: str, pos, edges, *,
+                         J1: float = 1.0,
+                         J2_list = None,
+                         reps: int = 2,
+                         beta: float = 30.0,
+                         maxiter: int = 500,
+                         n_restarts: int = 8,
+                         method: str = "Nelder-Mead",
+                         q_points=((np.pi, np.pi), (np.pi, 0.0), (0.0, np.pi))):
+    scan, analysis = spin_scan_continuation_cached(
+        name, pos, edges,
+        J1=J1, J2_list=J2_list, reps=reps,
+        beta=beta, maxiter=maxiter,
+        n_restarts=n_restarts, method=method,
+        q_points=q_points
+    )
+    plot_spin_scan(scan)
+    plot_phase_indicators(scan, analysis, title=f"{name} spin-only phase indicators")
+    return scan, analysis
+
+# --- Notebook-friendly wrappers (one cell per lattice) ---
+def run_spin_only_L1(J1=1.0, J2_list=None, reps=2, beta=30.0, maxiter=500, n_restarts=8, method="Nelder-Mead"):
+    return run_spin_scan_single("L=1", pos1, E1, J1=J1, J2_list=J2_list, reps=reps, beta=beta, maxiter=maxiter, n_restarts=n_restarts, method=method)
+
+def run_spin_only_L2(J1=1.0, J2_list=None, reps=2, beta=30.0, maxiter=500, n_restarts=8, method="Nelder-Mead"):
+    return run_spin_scan_single("L=2", pos2, E2, J1=J1, J2_list=J2_list, reps=reps, beta=beta, maxiter=maxiter, n_restarts=n_restarts, method=method)
+
+def run_spin_only_L4(J1=1.0, J2_list=None, reps=2, beta=30.0, maxiter=500, n_restarts=8, method="Nelder-Mead"):
+    return run_spin_scan_single("L=4", pos4, E4, J1=J1, J2_list=J2_list, reps=reps, beta=beta, maxiter=maxiter, n_restarts=n_restarts, method=method)
+
+
+# =============================================================================
+# (C) Efficient spin-only scans for L=1,2,4 with caching and warm starts
+# =============================================================================
+
+# Global cache to avoid recomputation across repeated runs in the notebook.
+# Keyed by (name, tuple(J2_list), reps, J1, beta, maxiter, n_restarts, method)
+_SPIN_SCAN_CACHE: Dict = {}
+
+def spin_scan_continuation_cached(name: str,
+                                  pos: Dict[int, Tuple[float, float]],
+                                  edges: List[Tuple[int, int]],
+                                  *,
+                                  J1: float = 1.0,
+                                  J2_list: np.ndarray = None,
+                                  reps: int = 2,
+                                  beta: float = 30.0,
+                                  maxiter: int = 500,
+                                  n_restarts: int = 8,
+                                  method: str = "Nelder-Mead",
+                                  q_points=((np.pi, np.pi), (np.pi, 0.0), (0.0, np.pi))):
+    """
+    Warm-started J2 sweep with caching.
+    Uses `continuation_scan_J2` to reuse previous-theta between consecutive J2,
+    and caches the whole scan so we don't recompute on subsequent calls.
+
+    Returns (scan_dict, analysis_dict).
+    """
+    if J2_list is None:
+        J2_list = np.linspace(0.0, 0.6, 13)
+    J2_list = np.asarray(J2_list, float)
+    cache_key = (name, tuple(np.round(J2_list, 12)), int(reps), float(J1),
+                 float(beta), int(maxiter), int(n_restarts), method)
+    if cache_key in _SPIN_SCAN_CACHE:
+        return _SPIN_SCAN_CACHE[cache_key]
+
+    # Run a warm-started sweep (does restarts per J2 internally)
+    res_list = continuation_scan_J2(pos, edges,
+                                    J1=J1, J2_grid=J2_list, reps=reps,
+                                    beta=beta, maxiter=maxiter,
+                                    n_restarts=n_restarts, method=method,
+                                    k_levels=3, verbose=False)
+
+    # Convert to compact 'scan' dict and compute S(q) only once per J2 (ground state)
+    scan = {"J2": [], "E0": [], "E1": [], "E2": [], "Sq": {q: [] for q in q_points}}
+    for (j2, res) in res_list:
+        E0, E1, E2 = [float(e) for e in res["energies"][:3]]
+        gs = res["states"][0]
+        scan["J2"].append(float(j2))
+        scan["E0"].append(E0); scan["E1"].append(E1); scan["E2"].append(E2)
+        for q in q_points:
+            scan["Sq"][q].append(float(spin_structure_factor(gs, pos, q)))
+
+    analysis = analyze_spin_scan(scan, pos)
+    _SPIN_SCAN_CACHE[cache_key] = (scan, analysis)
+    return scan, analysis
+
+def run_and_plot_lattices_spin(lattices: List[Tuple[str, Dict[int, Tuple[float,float]], List[Tuple[int,int]]]],
+                               *,
+                               J1: float = 1.0,
+                               J2_list: np.ndarray = None,
+                               reps: int = 2,
+                               beta: float = 30.0,
+                               maxiter: int = 500,
+                               n_restarts: int = 8,
+                               method: str = "Nelder-Mead"):
+    """
+    Run spin-only scans for multiple lattices (e.g., L=1,2,4) efficiently.
+    Reuses warm-starts per lattice (via continuation_scan_J2) and caches whole scans.
+    Produces per-lattice (i) E vs J2 & S(q) plots and (ii) phase-indicator plots.
+    Returns a dict: name -> {'scan': scan_dict, 'analysis': analysis_dict}.
+    """
+    if J2_list is None:
+        J2_list = np.linspace(0.0, 0.6, 13)
+    out = {}
+
+    for (name, pos, edges) in lattices:
+        # For heavier lattices, you may want to slightly relax optimizer load
+        # (example heuristics: fewer restarts or iterations). Here we keep the
+        # same knobs but you can override when calling this function.
+        scan, analysis = spin_scan_continuation_cached(
+            name, pos, edges,
+            J1=J1, J2_list=J2_list, reps=reps,
+            beta=beta, maxiter=maxiter, n_restarts=n_restarts, method=method
+        )
+        # Plots
+        plot_spin_scan(scan)
+        plot_phase_indicators(scan, analysis, title=f"{name} spin-only phase indicators")
+        out[name] = {"scan": scan, "analysis": analysis}
+    return out
+
+# ===== Demos (energies + iteration/cost convergence + depth sweeps) =====
+# L=1
+res_spin_L1 = demo_spin_L1(J1=1.0, J2=0.30, reps=2)
+res_kmh_L1  = demo_kmh_L1(t=1.0, tp=0.2, lambda_SO=0.1, U=2.0, reps=2)
+
+# L=2
+res_spin_L2 = demo_spin_L2(J1=1.0, J2=0.30, reps=2)
+res_kmh_L2  = demo_kmh_L2(t=1.0, tp=0.2, lambda_SO=0.1, U=2.0, reps=2)
+
+# L=4
+res_spin_L4 = demo_spin_L4(J1=1.0, J2=0.30, reps=2)
+res_kmh_L4  = demo_kmh_L4(t=1.0, tp=0.2, lambda_SO=0.1, U=2.0, reps=2)
+
+# ===== Spin-only J2 scans (run after demos) =====
+scan_L1, ana_L1 = run_spin_only_L1(J1=1.0, reps=2)
+scan_L2, ana_L2 = run_spin_only_L2(J1=1.0, reps=2)
+scan_L4, ana_L4 = run_spin_only_L4(J1=1.0, reps=2)

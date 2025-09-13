@@ -5,7 +5,11 @@ from typing import List, Tuple, Dict, Optional
 from qiskit import QuantumCircuit
 from qiskit.quantum_info import Statevector, SparsePauliOp, Pauli
 from itertools import combinations
-from qiskit_aer.primitives import Estimator as AerEstimator
+from qiskit_aer import AerSimulator
+from qiskit_aer.primitives import EstimatorV2 as AerEstimator
+from qiskit_aer.noise import NoiseModel, depolarizing_error
+
+# === # 
 
 def _sort_edge(a,b): 
     return (a,b) if a<b else (b,a)
@@ -109,6 +113,8 @@ def lieb_L4():
     edges = sorted({_sort_edge(*e) for e in edges})
     return pos, edges
 
+# === # 
+
 def plot_lieb(pos, edges, ax=None, title=None):
     if ax is None:
         fig, ax = plt.subplots(figsize=(5,5))
@@ -141,6 +147,7 @@ plot_lieb(pos4, E4, ax=axs[2], title="L=4")
 plt.tight_layout()
 plt.show()
 
+# === # 
 
 # ========= Hamiltonian builders for Lieb clusters (KMH + optional J1-J2) =========
 # Requires: the pos, edges from your lieb_L1/L2/L4 functions.
@@ -270,8 +277,19 @@ def jw_hopping_imag(nq, p, q, alpha):
     add_term(terms, _to_label(s), -alpha/2)
     return terms
 
+def _diag_only_pairs(pos: Dict[int, Tuple[float, float]], pairs: List[Tuple[int, int]]):
+    """|dx|==|dy| 인 대각선 쌍만 남긴다 (dy!=0 조건으로 수평/수직 2-step 배제)."""
+    out = []
+    for (i, j) in pairs:
+        (xi, yi), (xj, yj) = pos[i], pos[j]
+        dx, dy = (xj - xi), (yj - yi)
+        if abs(dx) == abs(dy) and dy != 0:
+            out.append((i, j))
+    return sorted({_sort_edge(a, b) for (a, b) in out})
+
 # ---------- KMH (TB + SOC + Hubbard U) : to SparsePauliOp ----------
-def build_KMH_pauli(pos, edges, t=1.0, tp=0.0, lambda_SO=0.0, U=0.0):
+def build_KMH_pauli(pos, edges, t=1.0, tp=0.0, lambda_SO=0.0, U=0.0, *,
+                    soc_diagonals_only: bool = False):
     """
     Returns SparsePauliOp for Kane–Mele–Hubbard on the given Lieb cluster.
     - spinful fermions: 2 qubits per site (↑,↓); JW ordering: p=2*i + s
@@ -287,9 +305,12 @@ def build_KMH_pauli(pos, edges, t=1.0, tp=0.0, lambda_SO=0.0, U=0.0):
     # Build NN/NNN and SOC ν_ij
     NN = sorted({_sort_edge(u,v) for u,v in edges})
     NNN, nnn_paths = find_NNN_pairs(edges)
+
+    # --- 여기에서 SOC용 NNN을 선택적으로 대각선만 남김
+    NNN_soc = _diag_only_pairs(pos, NNN) if soc_diagonals_only else NNN
     nu = {}
-    for (i,j) in NNN:
-        nu[(i,j)] = intrinsic_soc_nu(pos, i, j, nnn_paths[(i,j)])
+    for (i, j) in NNN_soc:
+        nu[(i, j)] = intrinsic_soc_nu(pos, i, j, nnn_paths[(i, j)])
 
     pauli_terms = []
 
@@ -300,19 +321,18 @@ def build_KMH_pauli(pos, edges, t=1.0, tp=0.0, lambda_SO=0.0, U=0.0):
             q = jw_mode(site_index[j], s)
             pauli_terms += jw_hopping_real(n_qubits, p, q, t)
 
-    # (2) NNN hopping (real): -t' ∑_{<<i,j>>,σ} (c^†_{iσ} c_{jσ} + h.c.)
+    # (2) NNN hopping (real): -t' ...  → tp는 전체 NNN을 쓸지, SOC와 동일하게 제한할지 선택 가능
     if abs(tp) > 0:
-        for (i,j) in NNN:
-            for s in (0,1):
+        for (i, j) in (NNN_soc if soc_diagonals_only else NNN):
+            for s in (0, 1):
                 p = jw_mode(site_index[i], s)
                 q = jw_mode(site_index[j], s)
                 pauli_terms += jw_hopping_real(n_qubits, p, q, tp)
 
-    # (3) Intrinsic SOC: i λ_SO ν_{ij} s_z ∑_{<<i,j>>}
-    # For spin σ=+1(↑), -1(↓): alpha = λ_SO * σ * ν_{ij}
+    # (3) intrinsic SOC: i λ_SO ν_{ij} s_z on NNN → SOC는 NNN_soc만 사용
     if abs(lambda_SO) > 0:
-        for (i,j) in NNN:
-            vij = nu.get((i,j), 0)
+        for (i, j) in NNN_soc:
+            vij = nu.get((i, j), 0)
             if vij == 0:
                 continue
             for s, sigma in ((0, +1), (1, -1)):
@@ -330,7 +350,8 @@ def build_KMH_pauli(pos, edges, t=1.0, tp=0.0, lambda_SO=0.0, U=0.0):
 
     # Pack to SparsePauliOp
     H = SparsePauliOp.from_list(pauli_terms).simplify()
-    return H, {"n_qubits": n_qubits, "site_index": site_index, "NN": NN, "NNN": NNN, "nu": nu}
+    return H, {"n_qubits": n_qubits, "site_index": site_index, "NN": NN,
+               "NNN": NNN, "NNN_soc": NNN_soc, "nu": nu}
 
 # ---------- Optional: pure-spin Heisenberg J1-J2 on spins (1 qubit per site) ----------
 def build_J1J2_spin_pauli(pos, edges, J1=1.0, J2=0.0):
@@ -367,11 +388,14 @@ def build_J1J2_spin_pauli(pos, edges, J1=1.0, J2=0.0):
     H = SparsePauliOp.from_list(terms).simplify()
     return H, {"n_qubits": n, "NN": NN, "NNN": J2_pairs}
 
+# === # 
+
 # ================== VQD Ansatz Builder: KMH + J1J2 hybrid (JW mapping) ==================
 # Works with your lieb_L1/L2/L4 (pos, edges). No exotic imports used.
 
 # ---------- (2) Grouped Pauli-term builders (split by physics group) ----------
-def build_KMH_groups(pos, edges, t=1.0, tp=0.0, lambda_SO=0.0, U=0.0):
+def build_KMH_groups(pos, edges, t=1.0, tp=0.0, lambda_SO=0.0, U=0.0, *,
+                     soc_diagonals_only: bool = False):
     """
     Return dict of groups -> list[(label, coeff)], plus meta:
       groups: 'TB_NN', 'TB_NNN', 'SOC', 'Hubbard'
@@ -383,6 +407,7 @@ def build_KMH_groups(pos, edges, t=1.0, tp=0.0, lambda_SO=0.0, U=0.0):
 
     NN = sorted({_sort_edge(u,v) for u,v in edges})
     NNN, nnn_paths = find_NNN_pairs(edges)
+    NNN_soc = _diag_only_pairs(pos, NNN) if soc_diagonals_only else NNN
 
     groups = {'TB_NN':[], 'TB_NNN':[], 'SOC':[], 'Hubbard':[]}
 
@@ -395,16 +420,16 @@ def build_KMH_groups(pos, edges, t=1.0, tp=0.0, lambda_SO=0.0, U=0.0):
                 groups['TB_NN'] += jw_hopping_real(n_qubits, p, q, t)
 
     # NNN hopping
-    if abs(tp)>0:
-        for (i,j) in NNN:
-            for s in (0,1):
+    if abs(tp) > 0:
+        for (i, j) in (NNN_soc if soc_diagonals_only else NNN):
+            for s in (0, 1):
                 p = jw_mode(site_idx[i], s)
                 q = jw_mode(site_idx[j], s)
                 groups['TB_NNN'] += jw_hopping_real(n_qubits, p, q, tp)
 
     # intrinsic SOC
     if abs(lambda_SO)>0:
-        for (i,j) in NNN:
+        for (i,j) in NNN_soc:
             vij = intrinsic_soc_nu(pos, i, j, nnn_paths[(i,j)])
             if vij == 0: 
                 continue
@@ -421,19 +446,19 @@ def build_KMH_groups(pos, edges, t=1.0, tp=0.0, lambda_SO=0.0, U=0.0):
             idn= jw_mode(site_idx[i], 1)
             groups['Hubbard'] += jw_density_density_same_site(n_qubits, iu, idn, U)
 
-    meta = {"n_qubits": n_qubits, "site_index": site_idx, "NN": NN, "NNN": NNN}
+    meta = {"n_qubits": n_qubits, "site_index": site_idx, "NN": NN,
+            "NNN": NNN, "NNN_soc": NNN_soc}
     return groups, meta
 
 def build_J1J2_groups(pos, edges, J1=0.0, J2=0.0):
-    """
-    Spin-1/2 Heisenberg groups on 1 qubit/site:
-      groups: 'J1', 'J2' with terms (label, coeff) where coeff = (J/4)
-    """
-    sites = sorted(pos.keys())
-    n = len(sites)
+    sites = sorted(pos.keys()); n = len(sites)
     site_idx = {i: idx for idx,i in enumerate(sites)}
     NN = sorted({_sort_edge(u,v) for u,v in edges})
-    NNN, _ = find_NNN_pairs(edges)
+
+    # ⬇️ 이 두 줄로 교체
+    # NNN, _ = find_NNN_pairs(edges)
+    J1_h, J1_v, J2_dA, J2_dB = split_J_channels(pos, edges)
+    J2_pairs = sorted(set(J2_dA) | set(J2_dB))
 
     def twoq_axis(i_site, j_site, ax):
         s = ['I']*n
@@ -447,10 +472,10 @@ def build_J1J2_groups(pos, edges, J1=0.0, J2=0.0):
             for ax in 'XYZ':
                 groups['J1'].append((twoq_axis(a,b,ax), J1/4))
     if abs(J2)>0:
-        for (a,b) in NNN:
+        for (a,b) in J2_pairs:  # ⬅️ 대각 NNN만
             for ax in 'XYZ':
                 groups['J2'].append((twoq_axis(a,b,ax), J2/4))
-    meta={"n_qubits": n, "site_index": site_idx, "NN": NN, "NNN": NNN}
+    meta={"n_qubits": n, "site_index": site_idx, "NN": NN, "NNN": J2_pairs}
     return groups, meta
 
 # ---------- (3) Compile exp(-i * angle * Pauli_string) to a circuit ----------
@@ -660,6 +685,62 @@ class HybridVQDAnsatz:
                     evolve_group_trotter(qc, self.j_groups[key], theta)
         return qc
     
+# === # 
+
+def _extract_pub_value(pub) -> float:
+    """
+    EstimatorV2 PubResult에서 첫 observable 기대값을 안전하게 추출.
+    다양한 Aer/Qiskit 버전의 컨테이너(DataBin 등)를 모두 포괄하도록 설계.
+    """
+    # 케이스 A: 예전/다른 구현에서 pub.values 존재
+    if hasattr(pub, "values"):
+        arr = getattr(pub, "values")
+        return float(np.real(np.array(arr).ravel()[0]))
+
+    # 케이스 B: 표준 v2 — pub.data 가 DataBin 같은 컨테이너
+    d = getattr(pub, "data", None)
+    if d is not None:
+        # 1) 널리 쓰이는 후보 키들 우선 시도
+        preferred = ("evs", "values", "expvals", "expectations", "expectation", "means", "mean")
+        for key in preferred:
+            if hasattr(d, key):
+                arr = getattr(d, key)
+                return float(np.real(np.array(arr).ravel()[0]))
+        # 2) dict 스타일 지원 시
+        try:
+            keys = None
+            if hasattr(d, "keys"):  # dict-like
+                keys = list(d.keys())
+            elif hasattr(d, "__iter__") and not isinstance(d, (str, bytes)):
+                # 일부 DataBin은 iteration으로 키를 노출
+                keys = list(d)
+            if keys:
+                for k in preferred + tuple(keys):
+                    try:
+                        if k in d:
+                            arr = d[k]
+                            return float(np.real(np.array(arr).ravel()[0]))
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+        # 3) 최후: public 속성 전수 스캔(휴리스틱)
+        for name in dir(d):
+            if name.startswith("_"):
+                continue
+            try:
+                val = getattr(d, name)
+                # 숫자형(스칼라/배열)만 후보로
+                arr = np.array(val)
+                if arr.size >= 1 and np.issubdtype(arr.dtype, np.number):
+                    return float(np.real(arr.ravel()[0]))
+            except Exception:
+                continue
+
+    raise AttributeError("Unsupported PubResult format: cannot find expectation value field.")
+
+# === # 
+
 # ---- Expectation value of SparsePauliOp on a statevector ----
 def expectation_sparse(state: Statevector, H: SparsePauliOp) -> float:
     """
@@ -673,52 +754,71 @@ def expectation_sparse(state: Statevector, H: SparsePauliOp) -> float:
     return float(np.real(val))
 
 # ========= Aer / Estimator path (shot-based, no Statevector) =========
-AER_ESTIMATOR = AerEstimator()  # 필요 시 run_options={'shots':...}는 호출부에서 전달
-
-def expectation_estimator(circ: QuantumCircuit,
-                          H: SparsePauliOp,
-                          *,
+# 노이즈 모델 정의
+noise_model = NoiseModel()
+noise_model.add_all_qubit_quantum_error(depolarizing_error(0.001, 1),
+                                        ['x','y','z','h','s','sdg','rx','ry','rz'])
+noise_model.add_all_qubit_quantum_error(depolarizing_error(0.01, 2),
+                                        ['cx','cz','iswap','cp'])
+noise_model.add_all_qubit_quantum_error(depolarizing_error(0.02, 3),
+                                        ['cswap'])
+# AerEstimator 생성
+AER_ESTIMATOR = AerEstimator(
+    options={
+        "default_precision": 0.0,                 # 측정 샘플링 기반이면 0.0 유지
+        "backend_options": {
+            "noise_model": noise_model,
+            "seed_simulator": 1234,
+            "max_parallel_threads": 8,           # EC2 vCPU에 맞춰 조정
+        },
+        "run_options": {
+            "shots": 8192                         # 기본 shots (run()에서 덮어쓸 수 있음)
+        }
+    }
+)
+# --- EstimatorV2용 기대값 계산 (Hamiltonian 에너지) ---
+def expectation_estimator(circ: QuantumCircuit, H: SparsePauliOp, *,
                           estimator: AerEstimator = AER_ESTIMATOR,
                           shots: int = 8192) -> float:
-    """Aer Estimator로 ⟨H⟩ 추정"""
-    res = estimator.run([circ], [H], shots=shots).result()
-    return float(np.real(res.values[0]))
+    pubs = [(circ, [H], [])]
+    job  = estimator.run(pubs)           # shots는 AER_ESTIMATOR 옵션에서 관리
+    res  = job.result()                  # PrimitiveResult
+    pub0 = res[0]                        # PubResult
+    return _extract_pub_value(pub0)
 
+# --- (이미 OK) ancilla Z 연산자: 수정 불필요 ---
 def _pauli_Z_on_qubit(n_qubits: int, q: int) -> SparsePauliOp:
-    """리틀엔디안 라벨에서 q비트에 Z가 있는 SparsePauliOp(Z_q) 생성"""
     s = ['I'] * n_qubits
     s[n_qubits - 1 - q] = 'Z'
     return SparsePauliOp.from_list([(''.join(s), 1.0)])
 
+
+# --- EstimatorV2용 SWAP 테스트 (|<φ|ψ>|^2 = <Z_anc>) ---
 def overlap2_swap_test_from_circuits(circ_psi: QuantumCircuit,
                                      circ_phi: QuantumCircuit,
                                      *,
                                      estimator: AerEstimator = AER_ESTIMATOR,
                                      shots: int = 4096) -> float:
-    """
-    SWAP 테스트로 |⟨φ|ψ⟩|^2 추정 (측정 없음; Estimator로 ancilla Z 기댓값을 읽음).
-    표준 SWAP 테스트에서 ⟨Z_anc⟩ = |⟨φ|ψ⟩|^2 이다.
-    """
     n = circ_psi.num_qubits
     if circ_phi.num_qubits != n:
         raise ValueError("SWAP test: circuit size mismatch")
-    total = 1 + 2*n  # ancilla + psi + phi
-    qc = QuantumCircuit(total, name="swap_test")
 
-    # ancilla -> 0, psi -> [1..n], phi -> [1+n..2n]
+    total = 1 + 2*n
+    qc = QuantumCircuit(total, name="swap_test")
     qc.compose(circ_psi, qubits=list(range(1, 1+n)), inplace=True)
     qc.compose(circ_phi, qubits=list(range(1+n, 1+2*n)), inplace=True)
-
-    # H—CSWAP—H
     qc.h(0)
     for i in range(n):
         qc.cswap(0, 1+i, 1+n+i)
     qc.h(0)
 
     Z_anc = _pauli_Z_on_qubit(total, 0)
-    val = estimator.run([qc], [Z_anc], shots=shots).result().values[0]
-    out = float(np.real(val))  # = |⟨φ|ψ⟩|^2
-    return float(min(1.0, max(0.0, out)))
+    pubs  = [(qc, [Z_anc], [])]
+    job   = estimator.run(pubs)
+    res   = job.result()
+    pub0  = res[0]
+    val   = _extract_pub_value(pub0)     # ⟨Z_anc⟩ = |⟨φ|ψ⟩|^2
+    return float(min(1.0, max(0.0, float(val))))
 
 def overlap2_swap_test_from_params(ansatz,
                                    theta: np.ndarray,
@@ -726,10 +826,11 @@ def overlap2_swap_test_from_params(ansatz,
                                    *,
                                    estimator: AerEstimator = AER_ESTIMATOR,
                                    shots: int = 4096) -> float:
-    """ansatz+파라미터로 회로를 만든 뒤 SWAP 테스트 수행"""
     circ_psi = circuit_from_ansatz(ansatz, theta)
     circ_phi = circuit_from_ansatz(ansatz, theta_ref)
-    return overlap2_swap_test_from_circuits(circ_psi, circ_phi, estimator=estimator, shots=shots)
+    return overlap2_swap_test_from_circuits(
+        circ_psi, circ_phi, estimator=estimator, shots=shots
+    )
 
 def fermion_half_filling_seed_circuit(pos, pattern='alt'):
     """
@@ -902,16 +1003,39 @@ def _pauli_label_twoq(n_sites: int, i_site: int, j_site: int, axis: str) -> str:
 def SdotS_operator(pos: Dict[int, Tuple[float,float]], i: int, j: int, coeff: float = 1.0) -> SparsePauliOp:
     """
     Heisenberg S_i·S_j on spin-1/2 qubits (1 qubit per site), with prefactor 'coeff'.
-    S·S = 1/4 (XX + YY + ZZ).
+    S·S = 1/4 (XX + YY + ZZ) for i != j,
+    and S_i·S_i = 3/4 * I for i == j.
     """
     sites = sorted(pos.keys())
+    n = len(sites)
     site_index = {s: k for k, s in enumerate(sites)}
+
+    if i == j:
+        return SparsePauliOp.from_list([('I'*n, 0.75 * coeff)])
+
     a = site_index[i]; b = site_index[j]
     terms = []
     for ax in 'XYZ':
-        lbl = _pauli_label_twoq(len(sites), a, b, ax)
-        terms.append((lbl, coeff*0.25))
+        lbl = _pauli_label_twoq(n_sites=n, i_site=a, j_site=b, axis=ax)
+        terms.append((lbl, 0.25 * coeff))
     return SparsePauliOp.from_list(terms)
+
+# === #
+
+# 디버그: 반환 구조 확인
+pubs = [(QuantumCircuit(1), [SparsePauliOp.from_list([("Z", 1.0)])], [])]
+dbg_job = AER_ESTIMATOR.run(pubs)
+dbg_res = dbg_job.result()
+dbg_pub = dbg_res[0]
+print("type(pub)=", type(dbg_pub))
+print("dir(pub) has values?", hasattr(dbg_pub, "values"))
+print("dir(pub) has data?", hasattr(dbg_pub, "data"))
+if hasattr(dbg_pub, "data"):
+    print("data type:", type(dbg_pub.data))
+    if isinstance(dbg_pub.data, dict):
+        print("data keys:", list(dbg_pub.data.keys()))
+
+# === # 
 
 def vqd_solve(ansatz,
               H: SparsePauliOp,
@@ -1208,20 +1332,20 @@ def continuation_scan_J2(pos, edges, J1=1.0, J2_grid=np.linspace(0,0.6,13), reps
 
         if prev_theta is None:
             res = vqd_solve_restarts_estimator(ans, Hs, k_levels=k_levels, beta=beta, maxiter=maxiter,
-                                               method=method, n_restarts=n_restarts, verbose=verbose)
+                                            method=method, n_restarts=n_restarts, verbose=verbose)
         else:
             # 빠른 예열(옵션) — 짧게 1회 시작
             _ = vqd_solve_restarts_estimator(ans, Hs, k_levels=k_levels, beta=beta,
-                                             maxiter=maxiter//2, method=method,
-                                             n_restarts=1, verbose=False,
-                                             init_theta=prev_theta)
+                                            maxiter=maxiter//2, method=method,
+                                            n_restarts=1, verbose=False, init_theta=prev_theta)
             res = vqd_solve_restarts_estimator(ans, Hs, k_levels=k_levels, beta=beta, maxiter=maxiter,
-                                               method=method, n_restarts=n_restarts, verbose=verbose,
-                                               init_theta=prev_theta)
+                                            method=method, n_restarts=n_restarts, verbose=verbose, init_theta=prev_theta)
 
         prev_theta = res["params"][0].copy()
         results.append((j2, res))
     return results
+
+# === # 
 
 # --- Convergence plotting helpers (iteration-wise energy/cost and depth sweep) ---
 
@@ -1298,6 +1422,8 @@ def report_convergence_and_depth(name: str,
         reuse=reuse_kw, **sweep_kwargs
     )
 
+# === #
+
 def measure_SdotS_pairs(state: Statevector,
                         pos: Dict[int, Tuple[float,float]],
                         pairs: List[Tuple[int,int]]):
@@ -1310,6 +1436,8 @@ def measure_SdotS_pairs(state: Statevector,
         val = expectation_sparse(state, op)
         out[(i,j)] = val
     return out
+
+# === #
 
 def measure_SdotS_pairs_estimator(circ: QuantumCircuit,
                                   pos: Dict[int, Tuple[float,float]],
@@ -1345,6 +1473,8 @@ def spin_structure_factor_estimator(circ: QuantumCircuit,
             val += phase * ev
     return float(np.real(val)/N)
 
+# === # 
+
 def spin_structure_factor(state: Statevector,
                           pos: Dict[int, Tuple[float,float]],
                           qvec: Tuple[float,float]):
@@ -1368,6 +1498,8 @@ def spin_structure_factor(state: Statevector,
             phase = np.exp(1j * np.dot(qvec, (ra - rb)))
             val += phase * ev
     return float(np.real(val)/N)
+
+# === #
 
 # ===== Demo wrapper (no auto-exec): L=1 spin J1–J2 energies + convergence =====
 def demo_spin_L1(J1=1.0, J2=0.3, reps=2):
@@ -1564,28 +1696,55 @@ def exact_eigs_sparse_pauli(H: SparsePauliOp, max_qubits: int = 12):
     w = np.linalg.eigvalsh(M)
     return np.sort(np.real(w))
 
+# === # 
+
 # ==== (A) Spin-only J1–J2 scan helper ====
 def run_spin_scan(pos, edges, J1=1.0, J2_list=None, reps=2,
                   beta=30.0, maxiter=500, n_restarts=8, method="Nelder-Mead",
-                  q_points=((np.pi,np.pi),(np.pi,0.0),(0.0,np.pi))):
+                  q_points=((np.pi,np.pi),(np.pi,0.0),(0.0,np.pi)),
+                  shots_energy=8192, shots_overlap=4096):
+    """
+    Estimator(Aer) 버전: 모든 기대값/중첩을 shot-based로 계산.
+    """
     if J2_list is None:
         J2_list = np.linspace(0.0, 0.6, 13)  # 0..0.6, 13 points
     out = {
         "J2": [], "E0": [], "E1": [], "E2": [],
         "Sq": {q: [] for q in q_points}
     }
+    prev_theta = None  # 연속 스윕 웜스타트
+
     for J2 in J2_list:
         ans = SpinJ1J2SymAnsatz(pos, edges, J1=J1, J2=J2, reps=reps)
         Hs, _ = build_J1J2_spin_pauli(pos, edges, J1=J1, J2=J2)
-        res = vqd_solve_restarts(ans, Hs, k_levels=3,
-                                 beta=beta, maxiter=maxiter,
-                                 method=method, n_restarts=n_restarts, verbose=False)
+
+        # level-0 시작점: 이전 지점 최적해를 warm-start로 사용
+        res = vqd_solve_restarts_estimator(
+            ans, Hs, k_levels=3,
+            estimator=AER_ESTIMATOR,
+            shots_energy=shots_energy, shots_overlap=shots_overlap,
+            beta=beta, maxiter=maxiter, method=method, n_restarts=n_restarts,
+            verbose=False,
+            init_theta=prev_theta
+        )
+        # VQD 반환은 에너지 오름차순 정렬(E0≤E1≤E2) 보장
         E0,E1,E2 = res["energies"][:3]
-        gs = res["states"][0]
         out["J2"].append(float(J2))
         out["E0"].append(float(E0)); out["E1"].append(float(E1)); out["E2"].append(float(E2))
+
+        # GS 회로로 S(q) 측정(재계산 없음)
+        theta_gs = res["params"][0]
+        circ_gs  = circuit_from_ansatz(ans, theta_gs)
         for q in q_points:
-            out["Sq"][q].append(float(spin_structure_factor(gs, pos, q)))
+            out["Sq"][q].append(
+                float(spin_structure_factor_estimator(
+                    circ_gs, pos, q, estimator=AER_ESTIMATOR, shots=shots_energy
+                ))
+            )
+
+        # 다음 J2 웜스타트 준비
+        prev_theta = theta_gs.copy()
+
     return out
 
 def plot_spin_scan(scan):
@@ -1599,6 +1758,8 @@ def plot_spin_scan(scan):
         plt.plot(J2, vals, '-o', label=f"S{q}")
     plt.xlabel("J2"); plt.ylabel("S(q)"); plt.title("Spin structure factors"); plt.legend()
     plt.tight_layout(); plt.show()
+
+# === # 
 
 # ---- Phase-indicator helpers ----
 def analyze_spin_scan(scan, pos):
@@ -1666,49 +1827,14 @@ def plot_phase_indicators(scan, analysis, title=None):
         fig.suptitle(title)
     plt.tight_layout(); plt.show()
 
-
-# ===== Single-lattice spin-only runner (plots + return data), for notebook cells =====
-def run_spin_scan_single(name: str, pos, edges, *,
-                         J1: float = 1.0,
-                         J2_list = None,
-                         reps: int = 2,
-                         beta: float = 30.0,
-                         maxiter: int = 500,
-                         n_restarts: int = 8,
-                         method: str = "Nelder-Mead",
-                         q_points=((np.pi, np.pi), (np.pi, 0.0), (0.0, np.pi))):
-    scan, analysis = spin_scan_continuation_cached(
-        name, pos, edges,
-        J1=J1, J2_list=J2_list, reps=reps,
-        beta=beta, maxiter=maxiter,
-        n_restarts=n_restarts, method=method,
-        q_points=q_points
-    )
-    plot_spin_scan(scan)
-    plot_phase_indicators(scan, analysis, title=f"{name} spin-only phase indicators")
-    return scan, analysis
-
-# --- Notebook-friendly wrappers (one cell per lattice) ---
-def run_spin_only_L1(J1=1.0, J2_list=None, reps=2, beta=30.0, maxiter=500, n_restarts=8, method="Nelder-Mead"):
-    return run_spin_scan_single("L=1", pos1, E1, J1=J1, J2_list=J2_list, reps=reps, beta=beta, maxiter=maxiter, n_restarts=n_restarts, method=method)
-
-def run_spin_only_L2(J1=1.0, J2_list=None, reps=2, beta=30.0, maxiter=500, n_restarts=8, method="Nelder-Mead"):
-    return run_spin_scan_single("L=2", pos2, E2, J1=J1, J2_list=J2_list, reps=reps, beta=beta, maxiter=maxiter, n_restarts=n_restarts, method=method)
-
-def run_spin_only_L4(J1=1.0, J2_list=None, reps=2, beta=30.0, maxiter=500, n_restarts=8, method="Nelder-Mead"):
-    return run_spin_scan_single("L=4", pos4, E4, J1=J1, J2_list=J2_list, reps=reps, beta=beta, maxiter=maxiter, n_restarts=n_restarts, method=method)
-
-
-# =============================================================================
-# (C) Efficient spin-only scans for L=1,2,4 with caching and warm starts
-# =============================================================================
+# === #
 
 # Global cache to avoid recomputation across repeated runs in the notebook.
 # Keyed by (name, tuple(J2_list), reps, J1, beta, maxiter, n_restarts, method)
 _SPIN_SCAN_CACHE: Dict = {}
 
 def spin_scan_continuation_cached(name: str,
-                                  pos: Dict[int, Tuple[float, float]],  
+                                  pos: Dict[int, Tuple[float, float]],
                                   edges: List[Tuple[int, int]],
                                   *,
                                   J1: float = 1.0,
@@ -1758,6 +1884,42 @@ def spin_scan_continuation_cached(name: str,
     _SPIN_SCAN_CACHE[cache_key] = (scan, analysis)
     return scan, analysis
 
+# === #
+
+# ===== Single-lattice spin-only runner (plots + return data), for notebook cells =====
+def run_spin_scan_single(name: str, pos, edges, *,
+                         J1: float = 1.0,
+                         J2_list = None,
+                         reps: int = 2,
+                         beta: float = 30.0,
+                         maxiter: int = 500,
+                         n_restarts: int = 8,
+                         method: str = "Nelder-Mead",
+                         q_points=((np.pi, np.pi), (np.pi, 0.0), (0.0, np.pi))):
+    scan, analysis = spin_scan_continuation_cached(
+        name, pos, edges,
+        J1=J1, J2_list=J2_list, reps=reps,
+        beta=beta, maxiter=maxiter,
+        n_restarts=n_restarts, method=method,
+        q_points=q_points
+    )
+    plot_spin_scan(scan)
+    plot_phase_indicators(scan, analysis, title=f"{name} spin-only phase indicators")
+    return scan, analysis
+
+# === #
+
+def run_spin_only_L1(J1=1.0, J2_list=None, reps=2, beta=30.0, maxiter=500, n_restarts=8, method="Nelder-Mead"):
+    return run_spin_scan_single("L=1", pos1, E1, J1=J1, J2_list=J2_list, reps=reps, beta=beta, maxiter=maxiter, n_restarts=n_restarts, method=method)
+
+def run_spin_only_L2(J1=1.0, J2_list=None, reps=2, beta=30.0, maxiter=500, n_restarts=8, method="Nelder-Mead"):
+    return run_spin_scan_single("L=2", pos2, E2, J1=J1, J2_list=J2_list, reps=reps, beta=beta, maxiter=maxiter, n_restarts=n_restarts, method=method)
+
+def run_spin_only_L4(J1=1.0, J2_list=None, reps=2, beta=30.0, maxiter=500, n_restarts=8, method="Nelder-Mead"):
+    return run_spin_scan_single("L=4", pos4, E4, J1=J1, J2_list=J2_list, reps=reps, beta=beta, maxiter=maxiter, n_restarts=n_restarts, method=method)
+
+# === # 
+
 def run_and_plot_lattices_spin(lattices: List[Tuple[str, Dict[int, Tuple[float,float]], List[Tuple[int,int]]]],
                                *,
                                J1: float = 1.0,
@@ -1792,20 +1954,17 @@ def run_and_plot_lattices_spin(lattices: List[Tuple[str, Dict[int, Tuple[float,f
         out[name] = {"scan": scan, "analysis": analysis}
     return out
 
+# === # 
+
 # ===== Demos (energies + iteration/cost convergence + depth sweeps) =====
 # L=1
 res_spin_L1 = demo_spin_L1(J1=1.0, J2=0.30, reps=2)
+
+# === #
+
 res_kmh_L1  = demo_kmh_L1(t=1.0, tp=0.2, lambda_SO=0.1, U=2.0, reps=2)
 
-# L=2
-res_spin_L2 = demo_spin_L2(J1=1.0, J2=0.30, reps=2)
-res_kmh_L2  = demo_kmh_L2(t=1.0, tp=0.2, lambda_SO=0.1, U=2.0, reps=2)
-
-# L=4
-res_spin_L4 = demo_spin_L4(J1=1.0, J2=0.30, reps=2)
-res_kmh_L4  = demo_kmh_L4(t=1.0, tp=0.2, lambda_SO=0.1, U=2.0, reps=2)
+# === #
 
 # ===== Spin-only J2 scans (run after demos) =====
 scan_L1, ana_L1 = run_spin_only_L1(J1=1.0, reps=2)
-scan_L2, ana_L2 = run_spin_only_L2(J1=1.0, reps=2)
-scan_L4, ana_L4 = run_spin_only_L4(J1=1.0, reps=2)

@@ -6,6 +6,8 @@ from qiskit import QuantumCircuit
 from qiskit.quantum_info import Statevector, SparsePauliOp, Pauli
 from itertools import combinations
 
+# === # 
+
 def _sort_edge(a,b): 
     return (a,b) if a<b else (b,a)
 
@@ -108,6 +110,8 @@ def lieb_L4():
     edges = sorted({_sort_edge(*e) for e in edges})
     return pos, edges
 
+# === #
+
 def plot_lieb(pos, edges, ax=None, title=None):
     if ax is None:
         fig, ax = plt.subplots(figsize=(5,5))
@@ -140,6 +144,7 @@ plot_lieb(pos4, E4, ax=axs[2], title="L=4")
 plt.tight_layout()
 plt.show()
 
+# === #
 
 # ========= Hamiltonian builders for Lieb clusters (KMH + optional J1-J2) =========
 # Requires: the pos, edges from your lieb_L1/L2/L4 functions.
@@ -366,6 +371,8 @@ def build_J1J2_spin_pauli(pos, edges, J1=1.0, J2=0.0):
     H = SparsePauliOp.from_list(terms).simplify()
     return H, {"n_qubits": n, "NN": NN, "NNN": J2_pairs}
 
+# === # 
+
 # ================== VQD Ansatz Builder: KMH + J1J2 hybrid (JW mapping) ==================
 # Works with your lieb_L1/L2/L4 (pos, edges). No exotic imports used.
 
@@ -424,15 +431,11 @@ def build_KMH_groups(pos, edges, t=1.0, tp=0.0, lambda_SO=0.0, U=0.0):
     return groups, meta
 
 def build_J1J2_groups(pos, edges, J1=0.0, J2=0.0):
-    """
-    Spin-1/2 Heisenberg groups on 1 qubit/site:
-      groups: 'J1', 'J2' with terms (label, coeff) where coeff = (J/4)
-    """
-    sites = sorted(pos.keys())
-    n = len(sites)
+    sites = sorted(pos.keys()); n = len(sites)
     site_idx = {i: idx for idx,i in enumerate(sites)}
     NN = sorted({_sort_edge(u,v) for u,v in edges})
-    NNN, _ = find_NNN_pairs(edges)
+    J1_h, J1_v, J2_dA, J2_dB = split_J_channels(pos, edges)
+    J2_pairs = sorted(set(J2_dA) | set(J2_dB))
 
     def twoq_axis(i_site, j_site, ax):
         s = ['I']*n
@@ -446,10 +449,10 @@ def build_J1J2_groups(pos, edges, J1=0.0, J2=0.0):
             for ax in 'XYZ':
                 groups['J1'].append((twoq_axis(a,b,ax), J1/4))
     if abs(J2)>0:
-        for (a,b) in NNN:
+        for (a,b) in J2_pairs:  # 대각 NNN만
             for ax in 'XYZ':
                 groups['J2'].append((twoq_axis(a,b,ax), J2/4))
-    meta={"n_qubits": n, "site_index": site_idx, "NN": NN, "NNN": NNN}
+    meta={"n_qubits": n, "site_index": site_idx, "NN": NN, "NNN": J2_pairs}
     return groups, meta
 
 # ---------- (3) Compile exp(-i * angle * Pauli_string) to a circuit ----------
@@ -659,6 +662,25 @@ class HybridVQDAnsatz:
                     evolve_group_trotter(qc, self.j_groups[key], theta)
         return qc
     
+# === #
+
+# --- 추가: 에너지 기대값 전처리/평가 유틸 ---
+def prep_expval(H: SparsePauliOp):
+    """H를 한 번만 파싱해서 재사용 가능하도록 준비."""
+    pauli_list = [Pauli(lbl) for lbl in H.paulis.to_labels()]
+    coeffs = np.asarray(H.coeffs, dtype=complex)
+    return pauli_list, coeffs
+
+def expval_from_prepared(state: Statevector, prepared):
+    pauli_list, coeffs = prepared
+    # 벡터화 이득을 위해 파울리 루프만 남기고, Pauli 생성은 제거
+    val = 0.0 + 0.0j
+    for P, c in zip(pauli_list, coeffs):
+        val += c * state.expectation_value(P)
+    return float(np.real(val))
+
+# === #
+
 # ---- Expectation value of SparsePauliOp on a statevector ----
 def expectation_sparse(state: Statevector, H: SparsePauliOp) -> float:
     """
@@ -689,31 +711,6 @@ def fermion_half_filling_seed_circuit(pos, pattern='alt'):
         q = n_qubits - 1 - p   # little-endian 라벨 ↔ 큐빗 인덱스 변환
         qc.x(q)                # 해당 모드 점유(|1>)로 설정
     return qc
-
-# ---- Build state from ansatz parameters ----
-def state_from_ansatz(ansatz, thetas):
-    circ = ansatz.build(thetas)
-    base = QuantumCircuit(circ.num_qubits)
-
-    if getattr(ansatz, 'spin_only_flag', False) and not getattr(ansatz, 'fermion_only_flag', False):
-        seed = build_tri_seed_circuit_tbweighted(
-            ansatz.pos, getattr(ansatz, 'edges', []),
-            Delta=1.0, phi_total=np.pi/2, pick='ground',
-            leftover_mode='Ry', eps=0.2, base='neel'
-        )
-        if seed.num_qubits != circ.num_qubits:
-            raise ValueError("Triad seed qubit mismatch")
-        base = seed
-
-    elif getattr(ansatz, 'fermion_only_flag', False) and not getattr(ansatz, 'spin_only_flag', False):
-        # ★ 여기 추가: 전자 half-filling 씨앗
-        seed = fermion_half_filling_seed_circuit(ansatz.pos, pattern='alt')
-        if seed.num_qubits != circ.num_qubits:
-            raise ValueError("Fermion seed qubit mismatch")
-        base = seed
-
-    circ = base.compose(circ)
-    return Statevector.from_label('0'*circ.num_qubits).evolve(circ)
 
 # ---- Overlap with previously found eigenstates (for VQD deflation) ----
 def overlaps_squared(sv: Statevector, prev_states: List[Statevector]) -> List[float]:
@@ -831,19 +828,60 @@ def _pauli_label_twoq(n_sites: int, i_site: int, j_site: int, axis: str) -> str:
     s[n_sites-1-j_site] = axis
     return ''.join(s)
 
-def SdotS_operator(pos: Dict[int, Tuple[float,float]], i: int, j: int, coeff: float = 1.0) -> SparsePauliOp:
-    """
-    Heisenberg S_i·S_j on spin-1/2 qubits (1 qubit per site), with prefactor 'coeff'.
-    S·S = 1/4 (XX + YY + ZZ).
-    """
+def SdotS_operator(pos, i, j, coeff: float = 1.0) -> SparsePauliOp:
     sites = sorted(pos.keys())
+    n = len(sites)
+    if i == j:
+        # S_i·S_i = 3/4 * I  (spin-1/2)
+        return SparsePauliOp.from_list([('I'*n, coeff * 0.75)])
     site_index = {s: k for k, s in enumerate(sites)}
     a = site_index[i]; b = site_index[j]
     terms = []
     for ax in 'XYZ':
-        lbl = _pauli_label_twoq(len(sites), a, b, ax)
+        lbl = _pauli_label_twoq(n, a, b, ax)
         terms.append((lbl, coeff*0.25))
     return SparsePauliOp.from_list(terms)
+
+# === # 
+
+_SEED_CACHE = {}
+
+def _seed_key(ansatz):
+    if getattr(ansatz, 'spin_only_flag', False):
+        return ('spin', tuple(sorted(ansatz.pos.items())))
+    if getattr(ansatz, 'fermion_only_flag', False):
+        return ('fermion', tuple(sorted(ansatz.pos.items())))
+    return None
+
+def get_seed_circuit(ansatz):
+    key = _seed_key(ansatz)
+    if key in _SEED_CACHE:
+        return _SEED_CACHE[key]
+
+    if getattr(ansatz, 'spin_only_flag', False):
+        seed = build_tri_seed_circuit_tbweighted(
+            ansatz.pos, getattr(ansatz, 'edges', []),
+            Delta=1.0, phi_total=np.pi/2, pick='ground',
+            leftover_mode='Ry', eps=0.2, base='neel'
+        )
+    elif getattr(ansatz, 'fermion_only_flag', False):
+        seed = fermion_half_filling_seed_circuit(ansatz.pos, pattern='alt')
+    else:
+        seed = QuantumCircuit(ansatz.n_qubits)
+
+    _SEED_CACHE[key] = seed
+    return seed
+
+# ---- Build state from ansatz parameters ----
+def state_from_ansatz(ansatz, thetas):
+    circ = ansatz.build(thetas)
+    seed = get_seed_circuit(ansatz)
+    if seed.num_qubits != circ.num_qubits:
+        raise ValueError("Seed qubit mismatch")
+    full = seed.compose(circ)
+    return Statevector.from_label('0'*full.num_qubits).evolve(full)
+
+# === # 
 
 def vqd_solve(ansatz,
               H: SparsePauliOp,
@@ -862,6 +900,8 @@ def vqd_solve(ansatz,
     if init_theta is None:
         init_theta = np.zeros(npar, dtype=float)
 
+    prepared = prep_expval(H)
+
     results = {
         "energies": [],
         "states": [],
@@ -875,18 +915,10 @@ def vqd_solve(ansatz,
         hist = {"cost": [], "E": [], "overlaps": []}
 
         def cost_fn(theta):
-            theta = np.asarray(theta, dtype=float)
-            sv = state_from_ansatz(ansatz, theta)
-            E = expectation_sparse(sv, H)
+            sv = state_from_ansatz(ansatz, np.asarray(theta, float))
+            E  = expval_from_prepared(sv, prepared)   # ★ 변경
             ovs = overlaps_squared(sv, prev_states)
-            penalty = beta * sum(ovs)
-            val = E + penalty
-
-            # record
-            hist["cost"].append(val)
-            hist["E"].append(E)
-            hist["overlaps"].append(ovs)
-            return val
+            return E + beta * sum(ovs)
 
         x0 = init_theta.copy()
         opt = minimize(cost_fn, x0, method=method,
@@ -894,7 +926,7 @@ def vqd_solve(ansatz,
 
         theta_opt = np.asarray(opt.x, dtype=float)
         sv_opt = state_from_ansatz(ansatz, theta_opt)
-        E_opt  = expectation_sparse(sv_opt, H)
+        E_opt  = expval_from_prepared(sv_opt, prepared)
 
         results["energies"].append(E_opt)
         results["states"].append(sv_opt)
@@ -920,6 +952,7 @@ def vqd_solve_restarts(ansatz,
                        method: str = "Nelder-Mead",
                        n_restarts: int = 8,
                        verbose: bool = True):
+    prepared = prep_expval(H)
     """
     VQD with multi-start per level + monotonicity enforcement.
 
@@ -937,10 +970,9 @@ def vqd_solve_restarts(ansatz,
 
     def one_opt(x0, beta_current):
         hist = {"cost": [], "E": [], "overlaps": []}
-
         def cost_fn(theta):
-            sv = state_from_ansatz(ansatz, theta)
-            E = expectation_sparse(sv, H)
+            sv = state_from_ansatz(ansatz, np.asarray(theta, float))
+            E  = expval_from_prepared(sv, prepared)  # ★ 변경
             ovs = overlaps_squared(sv, prev_states)
             val = E + beta_current * sum(ovs)
             hist["cost"].append(val); hist["E"].append(E); hist["overlaps"].append(ovs)
@@ -949,7 +981,7 @@ def vqd_solve_restarts(ansatz,
         opt = minimize(cost_fn, x0, method=method, options={"maxiter": maxiter, "disp": False})
         theta_opt = np.asarray(opt.x, float)
         sv_opt = state_from_ansatz(ansatz, theta_opt)
-        E_opt  = expectation_sparse(sv_opt, H)
+        E_opt  = expval_from_prepared(sv_opt, prepared)
         return E_opt, sv_opt, theta_opt, hist
 
     for m in range(k_levels):
@@ -1049,6 +1081,8 @@ def continuation_scan_J2(pos, edges, J1=1.0, J2_grid=np.linspace(0,0.6,13), reps
         results.append((j2, res))
     return results
 
+# === #
+
 # --- Convergence plotting helpers (iteration-wise energy/cost and depth sweep) ---
 
 def plot_vqd_iteration_convergence(res, title=None):
@@ -1123,42 +1157,45 @@ def report_convergence_and_depth(name: str,
         reuse=reuse_kw, **sweep_kwargs
     )
 
-def measure_SdotS_pairs(state: Statevector,
-                        pos: Dict[int, Tuple[float,float]],
-                        pairs: List[Tuple[int,int]]):
-    """
-    Return dict {(i,j): <S_i · S_j>} using spin-1/2 1-qubit/site mapping.
-    """
+# === #
+
+_SDOTS_CACHE = {}   # key: (tuple(sorted(pos.items())), (i,j)) → (pauli_list, coeffs)
+
+def _prep_SdotS_prepared(pos, i, j):
+    key = (tuple(sorted(pos.items())), tuple(sorted((i, j))))
+    if key in _SDOTS_CACHE:
+        return _SDOTS_CACHE[key]
+    H = SdotS_operator(pos, i, j, coeff=1.0)
+    prepared = prep_expval(H)
+    _SDOTS_CACHE[key] = prepared
+    return prepared
+
+def measure_SdotS_pairs(state, pos, pairs):
     out = {}
     for (i,j) in pairs:
-        op = SdotS_operator(pos, i, j, coeff=1.0)  # 1 * S·S
-        val = expectation_sparse(state, op)
-        out[(i,j)] = val
+        prepared = _prep_SdotS_prepared(pos, i, j)
+        out[(i,j)] = expval_from_prepared(state, prepared)
     return out
 
-def spin_structure_factor(state: Statevector,
-                          pos: Dict[int, Tuple[float,float]],
-                          qvec: Tuple[float,float]):
-    """
-    Compute static spin structure factor S(q) on spin-1/2 (1 qubit/site) Hilbert space.
-    """
-    sites = sorted(pos.keys())
-    N = len(sites)
-    # precompute all S·S expectations
-    cache = {}
+# === #
+
+def spin_structure_factor(state, pos, qvec):
+    sites = sorted(pos.keys()); N = len(sites)
+    cache_ev = {}
     val = 0.0
     for a in sites:
         for b in sites:
             key = (a,b) if a<=b else (b,a)
-            if key not in cache:
-                op = SdotS_operator(pos, key[0], key[1], coeff=1.0)
-                ev = expectation_sparse(state, op)
-                cache[key] = ev
-            ev = cache[key]
+            if key not in cache_ev:
+                prepared = _prep_SdotS_prepared(pos, key[0], key[1])
+                cache_ev[key] = expval_from_prepared(state, prepared)
+            ev = cache_ev[key]
             ra = np.array(pos[a]); rb = np.array(pos[b])
             phase = np.exp(1j * np.dot(qvec, (ra - rb)))
             val += phase * ev
     return float(np.real(val)/N)
+
+# === #
 
 # ===== Demo wrapper (no auto-exec): L=1 spin J1–J2 energies + convergence =====
 def demo_spin_L1(J1=1.0, J2=0.3, reps=2):
@@ -1227,8 +1264,8 @@ def demo_spin_L2(J1=1.0, J2=0.30, reps=2):
     res  = vqd_auto(
         ans_spin, H_spin, k_levels=3, use_restarts=True, verbose=True,
         spin_defaults=(
-            dict(beta=30.0, maxiter=500, method="Nelder-Mead", n_restarts=10),
-            dict(beta=30.0, maxiter=500, method="Nelder-Mead")
+            dict(beta=30.0, maxiter=400, method="Nelder-Mead", n_restarts=6),   # ⬅
+            dict(beta=30.0, maxiter=400, method="Nelder-Mead")
         )
     )
     print("Energies (L=2 spin):", res["energies"])
@@ -1283,8 +1320,8 @@ def demo_spin_L4(J1=1.0, J2=0.30, reps=2):
     res  = vqd_auto(
         ans_spin, H_spin, k_levels=3, use_restarts=True, verbose=True,
         spin_defaults=(
-            dict(beta=30.0, maxiter=500, method="Nelder-Mead", n_restarts=10),
-            dict(beta=30.0, maxiter=500, method="Nelder-Mead")
+            dict(beta=30.0, maxiter=300, method="Nelder-Mead", n_restarts=4),   # ⬅
+            dict(beta=30.0, maxiter=300, method="Nelder-Mead")
         )
     )
     print("Energies (L=4 spin):", res["energies"])
@@ -1342,6 +1379,8 @@ def exact_eigs_sparse_pauli(H: SparsePauliOp, max_qubits: int = 12):
     w = np.linalg.eigvalsh(M)
     return np.sort(np.real(w))
 
+# === #
+
 # ==== (A) Spin-only J1–J2 scan helper ====
 def run_spin_scan(pos, edges, J1=1.0, J2_list=None, reps=2,
                   beta=30.0, maxiter=500, n_restarts=8, method="Nelder-Mead",
@@ -1377,6 +1416,8 @@ def plot_spin_scan(scan):
         plt.plot(J2, vals, '-o', label=f"S{q}")
     plt.xlabel("J2"); plt.ylabel("S(q)"); plt.title("Spin structure factors"); plt.legend()
     plt.tight_layout(); plt.show()
+
+# === # 
 
 # ---- Phase-indicator helpers ----
 def analyze_spin_scan(scan, pos):
@@ -1444,42 +1485,7 @@ def plot_phase_indicators(scan, analysis, title=None):
         fig.suptitle(title)
     plt.tight_layout(); plt.show()
 
-
-# ===== Single-lattice spin-only runner (plots + return data), for notebook cells =====
-def run_spin_scan_single(name: str, pos, edges, *,
-                         J1: float = 1.0,
-                         J2_list = None,
-                         reps: int = 2,
-                         beta: float = 30.0,
-                         maxiter: int = 500,
-                         n_restarts: int = 8,
-                         method: str = "Nelder-Mead",
-                         q_points=((np.pi, np.pi), (np.pi, 0.0), (0.0, np.pi))):
-    scan, analysis = spin_scan_continuation_cached(
-        name, pos, edges,
-        J1=J1, J2_list=J2_list, reps=reps,
-        beta=beta, maxiter=maxiter,
-        n_restarts=n_restarts, method=method,
-        q_points=q_points
-    )
-    plot_spin_scan(scan)
-    plot_phase_indicators(scan, analysis, title=f"{name} spin-only phase indicators")
-    return scan, analysis
-
-# --- Notebook-friendly wrappers (one cell per lattice) ---
-def run_spin_only_L1(J1=1.0, J2_list=None, reps=2, beta=30.0, maxiter=500, n_restarts=8, method="Nelder-Mead"):
-    return run_spin_scan_single("L=1", pos1, E1, J1=J1, J2_list=J2_list, reps=reps, beta=beta, maxiter=maxiter, n_restarts=n_restarts, method=method)
-
-def run_spin_only_L2(J1=1.0, J2_list=None, reps=2, beta=30.0, maxiter=500, n_restarts=8, method="Nelder-Mead"):
-    return run_spin_scan_single("L=2", pos2, E2, J1=J1, J2_list=J2_list, reps=reps, beta=beta, maxiter=maxiter, n_restarts=n_restarts, method=method)
-
-def run_spin_only_L4(J1=1.0, J2_list=None, reps=2, beta=30.0, maxiter=500, n_restarts=8, method="Nelder-Mead"):
-    return run_spin_scan_single("L=4", pos4, E4, J1=J1, J2_list=J2_list, reps=reps, beta=beta, maxiter=maxiter, n_restarts=n_restarts, method=method)
-
-
-# =============================================================================
-# (C) Efficient spin-only scans for L=1,2,4 with caching and warm starts
-# =============================================================================
+# === #
 
 # Global cache to avoid recomputation across repeated runs in the notebook.
 # Keyed by (name, tuple(J2_list), reps, J1, beta, maxiter, n_restarts, method)
@@ -1533,6 +1539,42 @@ def spin_scan_continuation_cached(name: str,
     _SPIN_SCAN_CACHE[cache_key] = (scan, analysis)
     return scan, analysis
 
+# === # 
+
+# ===== Single-lattice spin-only runner (plots + return data), for notebook cells =====
+def run_spin_scan_single(name: str, pos, edges, *,
+                         J1: float = 1.0,
+                         J2_list = None,
+                         reps: int = 2,
+                         beta: float = 30.0,
+                         maxiter: int = 500,
+                         n_restarts: int = 8,
+                         method: str = "Nelder-Mead",
+                         q_points=((np.pi, np.pi), (np.pi, 0.0), (0.0, np.pi))):
+    scan, analysis = spin_scan_continuation_cached(
+        name, pos, edges,
+        J1=J1, J2_list=J2_list, reps=reps,
+        beta=beta, maxiter=maxiter,
+        n_restarts=n_restarts, method=method,
+        q_points=q_points
+    )
+    plot_spin_scan(scan)
+    plot_phase_indicators(scan, analysis, title=f"{name} spin-only phase indicators")
+    return scan, analysis
+
+# === #
+
+def run_spin_only_L1(J1=1.0, J2_list=None, reps=2, beta=30.0, maxiter=500, n_restarts=8, method="Nelder-Mead"):
+    return run_spin_scan_single("L=1", pos1, E1, J1=J1, J2_list=J2_list, reps=reps, beta=beta, maxiter=maxiter, n_restarts=n_restarts, method=method)
+
+def run_spin_only_L2(J1=1.0, J2_list=None, reps=2, beta=30.0, maxiter=500, n_restarts=8, method="Nelder-Mead"):
+    return run_spin_scan_single("L=2", pos2, E2, J1=J1, J2_list=J2_list, reps=reps, beta=beta, maxiter=maxiter, n_restarts=n_restarts, method=method)
+
+def run_spin_only_L4(J1=1.0, J2_list=None, reps=2, beta=30.0, maxiter=500, n_restarts=8, method="Nelder-Mead"):
+    return run_spin_scan_single("L=4", pos4, E4, J1=J1, J2_list=J2_list, reps=reps, beta=beta, maxiter=maxiter, n_restarts=n_restarts, method=method)
+
+# ==== #
+
 def run_and_plot_lattices_spin(lattices: List[Tuple[str, Dict[int, Tuple[float,float]], List[Tuple[int,int]]]],
                                *,
                                J1: float = 1.0,
@@ -1567,20 +1609,17 @@ def run_and_plot_lattices_spin(lattices: List[Tuple[str, Dict[int, Tuple[float,f
         out[name] = {"scan": scan, "analysis": analysis}
     return out
 
+# ==== #
+
 # ===== Demos (energies + iteration/cost convergence + depth sweeps) =====
 # L=1
 res_spin_L1 = demo_spin_L1(J1=1.0, J2=0.30, reps=2)
+
+# === # 
+
 res_kmh_L1  = demo_kmh_L1(t=1.0, tp=0.2, lambda_SO=0.1, U=2.0, reps=2)
 
-# L=2
-res_spin_L2 = demo_spin_L2(J1=1.0, J2=0.30, reps=2)
-res_kmh_L2  = demo_kmh_L2(t=1.0, tp=0.2, lambda_SO=0.1, U=2.0, reps=2)
-
-# L=4
-res_spin_L4 = demo_spin_L4(J1=1.0, J2=0.30, reps=2)
-res_kmh_L4  = demo_kmh_L4(t=1.0, tp=0.2, lambda_SO=0.1, U=2.0, reps=2)
+# === #
 
 # ===== Spin-only J2 scans (run after demos) =====
 scan_L1, ana_L1 = run_spin_only_L1(J1=1.0, reps=2)
-scan_L2, ana_L2 = run_spin_only_L2(J1=1.0, reps=2)
-scan_L4, ana_L4 = run_spin_only_L4(J1=1.0, reps=2)

@@ -1,7 +1,7 @@
 import numpy as np
 import matplotlib.pyplot as plt
 from scipy.optimize import minimize
-from typing import List, Tuple, Dict
+from typing import List, Tuple, Dict, Optional
 from qiskit import QuantumCircuit
 from qiskit.quantum_info import Statevector, SparsePauliOp, Pauli
 from itertools import combinations
@@ -1075,9 +1075,11 @@ def vqd_solve_restarts_estimator(ansatz,
                                  maxiter: int = 400,
                                  method: str = "Nelder-Mead",
                                  n_restarts: int = 8,
-                                 verbose: bool = True):
+                                 verbose: bool = True,
+                                 init_theta: Optional[np.ndarray] = None):
     """
     Aer Estimator로 에너지, SWAP 테스트로 중첩을 쓰는 VQD.
+    Supports warm-start via `init_theta` for level-0 (e.g., continuation over J2).
     반환: {'energies': [...], 'params': [...], 'hist': [...]}  (Statevector 없음)
     """
     params_per = ansatz.num_parameters()
@@ -1105,6 +1107,11 @@ def vqd_solve_restarts_estimator(ansatz,
     for m in range(k_levels):
         beta_current = float(beta)
         trials = []
+        # Warm-start: include user-provided init_theta for level-0 as one trial
+        if m == 0 and init_theta is not None:
+            x0_ws = np.asarray(init_theta, dtype=float)
+            if x0_ws.shape == (params_per,):
+                trials.append(one_opt(x0_ws, beta_current))
         for _ in range(n_restarts):
             x0 = np.random.uniform(-0.25, 0.25, size=params_per)
             trials.append(one_opt(x0, beta_current))
@@ -1115,6 +1122,10 @@ def vqd_solve_restarts_estimator(ansatz,
         while m>0 and E_opt < results["energies"][-1] - tol and attempts < 3:
             beta_current *= 2.0
             trials = []
+            if m == 0 and init_theta is not None:
+                x0_ws = np.asarray(init_theta, dtype=float)
+                if x0_ws.shape == (params_per,):
+                    trials.append(one_opt(x0_ws, beta_current))
             for _ in range(n_restarts):
                 x0 = np.random.uniform(-0.25, 0.25, size=params_per)
                 trials.append(one_opt(x0, beta_current))
@@ -1197,14 +1208,16 @@ def continuation_scan_J2(pos, edges, J1=1.0, J2_grid=np.linspace(0,0.6,13), reps
 
         if prev_theta is None:
             res = vqd_solve_restarts_estimator(ans, Hs, k_levels=k_levels, beta=beta, maxiter=maxiter,
-                                            method=method, n_restarts=n_restarts, verbose=verbose)
+                                               method=method, n_restarts=n_restarts, verbose=verbose)
         else:
             # 빠른 예열(옵션) — 짧게 1회 시작
             _ = vqd_solve_restarts_estimator(ans, Hs, k_levels=k_levels, beta=beta,
-                                            maxiter=maxiter//2, method=method,
-                                            n_restarts=1, verbose=False)
+                                             maxiter=maxiter//2, method=method,
+                                             n_restarts=1, verbose=False,
+                                             init_theta=prev_theta)
             res = vqd_solve_restarts_estimator(ans, Hs, k_levels=k_levels, beta=beta, maxiter=maxiter,
-                                            method=method, n_restarts=n_restarts, verbose=verbose)
+                                               method=method, n_restarts=n_restarts, verbose=verbose,
+                                               init_theta=prev_theta)
 
         prev_theta = res["params"][0].copy()
         results.append((j2, res))

@@ -1260,7 +1260,7 @@ def demo_kmh_L1(t=1.0, tp=0.2, lambda_SO=0.1, U=2.0, reps=2):
 # ===== Demo wrappers: L=2/L=4 spin (J1–J2) and KMH (fermion-only) =====
 def demo_spin_L2(J1=1.0, J2=0.30, reps=2):
     ans_spin = SpinJ1J2SymAnsatz(pos2, E2, J1=J1, J2=J2, reps=reps)
-    H_spin, _ = build_J1J2_spin_pauli(pos2, E2, J1=J1, J2=J2)
+    H_spin, meta = build_J1J2_spin_pauli(pos2, E2, J1=J1, J2=J2)
     res  = vqd_auto(
         ans_spin, H_spin, k_levels=3, use_restarts=True, verbose=True,
         spin_defaults=(
@@ -1272,6 +1272,15 @@ def demo_spin_L2(J1=1.0, J2=0.30, reps=2):
     gs = res["states"][0]
     Sq = spin_structure_factor(gs, pos2, qvec=(np.pi, np.pi))
     print("S(q=pi,pi) [L=2 spin] =", Sq)
+    # --- Print all NN and NNN spin correlations (ordered) ---
+    nn_pairs  = list(meta["NN"])
+    nnn_pairs = list(meta["NNN"])  # diagonal NNN used in our J2
+    nn_pairs.sort()
+    nnn_pairs.sort()
+    sd_nn   = measure_SdotS_pairs(gs, pos2, nn_pairs)
+    sd_nnn  = measure_SdotS_pairs(gs, pos2, nnn_pairs)
+    print("NN  ⟨S·S⟩ (L=2):", {p: sd_nn[p] for p in nn_pairs})
+    print("NNN ⟨S·S⟩ (L=2, diagonal):", {p: sd_nnn[p] for p in nnn_pairs})
 
     current_reps = ans_spin.reps
     report_convergence_and_depth(
@@ -1316,7 +1325,7 @@ def demo_kmh_L2(t=1.0, tp=0.2, lambda_SO=0.1, U=2.0, reps=2):
 
 def demo_spin_L4(J1=1.0, J2=0.30, reps=2):
     ans_spin = SpinJ1J2SymAnsatz(pos4, E4, J1=J1, J2=J2, reps=reps)
-    H_spin, _ = build_J1J2_spin_pauli(pos4, E4, J1=J1, J2=J2)
+    H_spin, meta = build_J1J2_spin_pauli(pos4, E4, J1=J1, J2=J2)
     res  = vqd_auto(
         ans_spin, H_spin, k_levels=3, use_restarts=True, verbose=True,
         spin_defaults=(
@@ -1328,6 +1337,15 @@ def demo_spin_L4(J1=1.0, J2=0.30, reps=2):
     gs = res["states"][0]
     Sq = spin_structure_factor(gs, pos4, qvec=(np.pi, np.pi))
     print("S(q=pi,pi) [L=4 spin] =", Sq)
+    # --- Print all NN and NNN spin correlations (ordered) ---
+    nn_pairs  = list(meta["NN"])
+    nnn_pairs = list(meta["NNN"])  # diagonal NNN used in our J2
+    nn_pairs.sort()
+    nnn_pairs.sort()
+    sd_nn   = measure_SdotS_pairs(gs, pos4, nn_pairs)
+    sd_nnn  = measure_SdotS_pairs(gs, pos4, nnn_pairs)
+    print("NN  ⟨S·S⟩ (L=4):", {p: sd_nn[p] for p in nn_pairs})
+    print("NNN ⟨S·S⟩ (L=4, diagonal):", {p: sd_nnn[p] for p in nnn_pairs})
 
     current_reps = ans_spin.reps
     report_convergence_and_depth(

@@ -883,6 +883,12 @@ def state_from_ansatz(ansatz, thetas):
 
 # === # 
 
+# --- 기대값 빠른 경로: SparsePauliOp를 statevector에 직접 넣기 ---
+def expval_state_sparse(state: Statevector, H: SparsePauliOp) -> float:
+    # 내부에서 벡터화된 방식으로 처리되어 파울리별 루프보다 훨씬 빠릅니다.
+    return float(np.real(state.expectation_value(H)))
+
+# === #
 def vqd_solve(ansatz,
               H: SparsePauliOp,
               k_levels: int = 3,
@@ -916,9 +922,15 @@ def vqd_solve(ansatz,
 
         def cost_fn(theta):
             sv = state_from_ansatz(ansatz, np.asarray(theta, float))
-            E  = expval_from_prepared(sv, prepared)   # ★ 변경
+            E  = expval_state_sparse(sv, H)     # ⟨H⟩ 빠른 경로
             ovs = overlaps_squared(sv, prev_states)
-            return E + beta * sum(ovs)
+            val = E + beta * sum(ovs)
+
+            # ★ 히스토리 기록(그래프용)
+            hist["cost"].append(val)
+            hist["E"].append(E)
+            hist["overlaps"].append(ovs)
+            return val
 
         x0 = init_theta.copy()
         opt = minimize(cost_fn, x0, method=method,
@@ -926,7 +938,7 @@ def vqd_solve(ansatz,
 
         theta_opt = np.asarray(opt.x, dtype=float)
         sv_opt = state_from_ansatz(ansatz, theta_opt)
-        E_opt  = expval_from_prepared(sv_opt, prepared)
+        E_opt  = expval_state_sparse(sv_opt, H)
 
         results["energies"].append(E_opt)
         results["states"].append(sv_opt)
@@ -952,7 +964,6 @@ def vqd_solve_restarts(ansatz,
                        method: str = "Nelder-Mead",
                        n_restarts: int = 8,
                        verbose: bool = True):
-    prepared = prep_expval(H)
     """
     VQD with multi-start per level + monotonicity enforcement.
 
@@ -972,7 +983,7 @@ def vqd_solve_restarts(ansatz,
         hist = {"cost": [], "E": [], "overlaps": []}
         def cost_fn(theta):
             sv = state_from_ansatz(ansatz, np.asarray(theta, float))
-            E  = expval_from_prepared(sv, prepared)  # ★ 변경
+            E  = expval_state_sparse(sv, H)  # ★ 변경
             ovs = overlaps_squared(sv, prev_states)
             val = E + beta_current * sum(ovs)
             hist["cost"].append(val); hist["E"].append(E); hist["overlaps"].append(ovs)
@@ -981,7 +992,7 @@ def vqd_solve_restarts(ansatz,
         opt = minimize(cost_fn, x0, method=method, options={"maxiter": maxiter, "disp": False})
         theta_opt = np.asarray(opt.x, float)
         sv_opt = state_from_ansatz(ansatz, theta_opt)
-        E_opt  = expval_from_prepared(sv_opt, prepared)
+        E_opt  = expval_state_sparse(sv_opt, H)
         return E_opt, sv_opt, theta_opt, hist
 
     for m in range(k_levels):

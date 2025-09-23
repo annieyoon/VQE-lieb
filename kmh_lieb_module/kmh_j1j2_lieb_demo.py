@@ -1,9 +1,9 @@
-from kmh_j1j2_lieb import *
+from kmh_j1j2_lieb_aer import *
 
 
 # ===== Demos (energies + iteration/cost convergence + depth sweeps) =====
 # L=1
-res_spin_L2 = demo_spin_L2(J1=1.0, J2=0.30, reps=2)
+#res_spin_L2 = demo_spin_L2(J1=1.0, J2=0.30, reps=2)
 
 # === # 
 

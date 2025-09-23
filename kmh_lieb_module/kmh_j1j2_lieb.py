@@ -4,19 +4,8 @@ from scipy.optimize import minimize
 from typing import List, Tuple, Dict
 from qiskit import QuantumCircuit
 from qiskit.quantum_info import Statevector, SparsePauliOp, Pauli
-from itertools import combinations
 from tqdm import tqdm
-from qiskit_aer import AerSimulator
-from qiskit_aer.primitives import EstimatorV2, SamplerV2
-from qiskit_algorithms.state_fidelities import ComputeUncompute
-#from qiskit.primitives import EstimatorV2
-
-#backend = AerSimulator(method="statevector")   # or "matrix_product_state"
-estimator = EstimatorV2(options={"backend_options": {"method":"statevector"}})
-sim = AerSimulator()
-print(sim.available_devices())
-sampler = SamplerV2(options={"backend_options": {"method":"statevector", "device": "GPU"}})
-fidelity = ComputeUncompute(sampler=sampler)
+from itertools import combinations
 
 # === # 
 
@@ -683,7 +672,6 @@ def prep_expval(H: SparsePauliOp):
     coeffs = np.asarray(H.coeffs, dtype=complex)
     return pauli_list, coeffs
 
-'''
 def expval_from_prepared(state: Statevector, prepared):
     pauli_list, coeffs = prepared
     # 벡터화 이득을 위해 파울리 루프만 남기고, Pauli 생성은 제거
@@ -691,12 +679,6 @@ def expval_from_prepared(state: Statevector, prepared):
     for P, c in zip(pauli_list, coeffs):
         val += c * state.expectation_value(P)
     return float(np.real(val))
-'''
-
-def expval_estimator(circ, H, estimator):
-    job = estimator.run(circ, observables=H)
-    result = job.result()
-    return float(result.values[0].real)
 
 # === #
 
@@ -892,7 +874,6 @@ def get_seed_circuit(ansatz):
     return seed
 
 # ---- Build state from ansatz parameters ----
-'''
 def state_from_ansatz(ansatz, thetas):
     circ = ansatz.build(thetas)
     seed = get_seed_circuit(ansatz)
@@ -900,18 +881,6 @@ def state_from_ansatz(ansatz, thetas):
         raise ValueError("Seed qubit mismatch")
     full = seed.compose(circ)
     return Statevector.from_label('0'*full.num_qubits).evolve(full)
-'''
-
-
-def circuit_from_ansatz(ansatz, thetas):
-    circ = ansatz.build(thetas)
-    seed = get_seed_circuit(ansatz)
-    if seed.num_qubits != circ.num_qubits:
-        raise ValueError("Seed qubit mismatch")
-    full = seed.compose(circ)
-    return full
-
-
 
 # === # 
 
@@ -950,7 +919,6 @@ def vqd_solve(ansatz,
             sv = state_from_ansatz(ansatz, np.asarray(theta, float))
             E  = expval_from_prepared(sv, prepared)   # ★ 변경
             ovs = overlaps_squared(sv, prev_states)
-            
             return E + beta * sum(ovs)
 
         x0 = init_theta.copy()
@@ -982,7 +950,7 @@ def vqd_solve_restarts(ansatz,
                        k_levels: int = 3,
                        beta: float = 20.0,
                        maxiter: int = 400,
-                       method: str = "COBYLA",
+                       method: str = "Nelder-Mead",
                        n_restarts: int = 8,
                        verbose: bool = True):
     prepared = prep_expval(H)
@@ -998,51 +966,32 @@ def vqd_solve_restarts(ansatz,
     reorders the returned arrays for convenience of downstream use.
     """
     params_per = ansatz.num_parameters()
-    #prev_states = []
-    prev_circuits = []
+    prev_states = []
     results = {"energies": [], "states": [], "params": [], "hist": []}
 
     def one_opt(x0, beta_current):
         hist = {"cost": [], "E": [], "overlaps": []}
         pbar = tqdm(total=maxiter, desc="opt steps", leave=True)
-
         def cost_fn(theta):
-            theta = np.asarray(theta, float)
-            circ = circuit_from_ansatz(ansatz, theta)
-
-            # 1) Energy ⟨ψ|H|ψ⟩ via Estimator
-            E = float(estimator.run([(circ, H)]).result().values[0].real)
-
-            # 2) Overlaps |⟨ψ|φ_r⟩|^2 via StateFidelity
-            if prev_circuits:
-                pairs = [(circ, prev) for prev in prev_circuits]
-                ovs = list(map(float, fidelity.run(pairs).result().fidelities))
-            else:
-                ovs = []
-
+            sv = state_from_ansatz(ansatz, np.asarray(theta, float))
+            E  = expval_from_prepared(sv, prepared)  # ★ 변경
+            ovs = overlaps_squared(sv, prev_states)
             val = E + beta_current * sum(ovs)
-            hist["cost"].append(val)
-            hist["E"].append(E)
-            hist["overlaps"].append(ovs)
-            pbar.update(1)   # 한 번 호출될 때마다 progress bar +1
+            hist["cost"].append(val); hist["E"].append(E); hist["overlaps"].append(ovs)
+            pbar.update(1)
             return val
 
-        opt = minimize(cost_fn, x0, method=method,
-                    options={"maxiter": maxiter, "disp": False})
-        pbar.close()
-
+        opt = minimize(cost_fn, x0, method=method, options={"maxiter": maxiter, "disp": False})
         theta_opt = np.asarray(opt.x, float)
         sv_opt = state_from_ansatz(ansatz, theta_opt)
         E_opt  = expval_from_prepared(sv_opt, prepared)
         return E_opt, sv_opt, theta_opt, hist
 
     for m in range(k_levels):
-        print(f"--- VQD* level {m} ---")
         # initial trials with base beta
         beta_current = float(beta)
         trials = []
-        for i in range(n_restarts):
-            print(f"  [restart {i+1}/{n_restarts}, beta={beta_current:.1f}]")
+        for _ in range(n_restarts):
             x0 = np.random.uniform(-0.25, 0.25, size=params_per)
             trials.append(one_opt(x0, beta_current))
         trials.sort(key=lambda t: t[0])
@@ -1060,7 +1009,6 @@ def vqd_solve_restarts(ansatz,
             trials.sort(key=lambda t: t[0])
             E_opt, sv_opt, theta_opt, hist = trials[0]
             attempts += 1
-            print(f"  [escalation attempt {attempts}, beta={beta_current:.1f}]")
 
         results["energies"].append(E_opt)
         results["states"].append(sv_opt)
@@ -1083,128 +1031,11 @@ def vqd_solve_restarts(ansatz,
 
     return results
 
-def circuit_from_ansatz(ansatz, thetas):
-    """
-    기존 state_from_ansatz 대체: seed ∘ ansatz 회로만 반환 (측정 없음).
-    """
-    circ = ansatz.build(thetas)
-    seed = get_seed_circuit(ansatz)
-    if seed.num_qubits != circ.num_qubits:
-        raise ValueError("Seed qubit mismatch")
-    return seed.compose(circ)
-
-def vqd_solve_restarts_aer(ansatz,
-                           H: SparsePauliOp,
-                           *,
-                           k_levels: int = 3,
-                           beta: float = 20.0,
-                           maxiter: int = 400,
-                           method: str = "COBYLA",
-                           n_restarts: int = 8,
-                           verbose: bool = True):
-    """
-    Estimator(State expectation) + StateFidelity(Compute-Uncompute overlap) 기반 VQD.
-    - deflation anchor는 prev_circuits (QuantumCircuit)로 관리
-    - energy는 Estimator.run([(circ, H)])로 계산
-    - overlap은 Fidelity.run([ (circ, prev) for prev in prev_circuits ])
-    """
-
-    params_per = ansatz.num_parameters()
-    prev_circuits = []  # ⬅️ deflation anchors (circuit)
-    results = {"energies": [], "states": [], "params": [], "hist": []}  # states는 원래 Statevector였지만 자리 유지
-
-    def one_opt(x0, beta_current):
-        hist = {"cost": [], "E": [], "overlaps": []}
-        pbar = tqdm(total=maxiter, desc="opt steps", leave=True)
-
-        def cost_fn(theta):
-            theta = np.asarray(theta, float)
-            circ = circuit_from_ansatz(ansatz, theta)
-
-            # 1) Energy ⟨ψ|H|ψ⟩ via Estimator
-            Ej = float(estimator.run([(circ, H)]).result().values[0].real)
-
-            # 2) Overlaps |⟨ψ|φ_r⟩|^2 via StateFidelity
-            if prev_circuits:
-                pairs = [(circ, prev) for prev in prev_circuits]
-                ovs = list(map(float, fidelity.run(pairs).result().fidelities))
-            else:
-                ovs = []
-
-            val = Ej + beta_current * sum(ovs)
-            hist["cost"].append(val); hist["E"].append(Ej); hist["overlaps"].append(ovs)
-            pbar.update(1)
-            return val
-
-        opt = minimize(cost_fn, x0, method=method, options={"maxiter": maxiter, "disp": False})
-        pbar.close()
-
-        theta_opt = np.asarray(opt.x, float)
-        circ_opt  = circuit_from_ansatz(ansatz, theta_opt)
-
-        # 최종 energy 한 번 더(정확 기록)
-        E_opt = float(estimator.run([(circ_opt, H)]).result().values[0].real)
-
-        # states 자리: 필요하면 원래처럼 Statevector 만들 수도 있음(옵션)
-        # 여기서는 None으로 두거나, 정말 필요하면 아래 한 줄 주석해제:
-        # sv_opt = Statevector.from_label('0'*circ_opt.num_qubits).evolve(circ_opt)
-        sv_opt = None
-
-        return E_opt, sv_opt, theta_opt, circ_opt, hist
-
-    for m in range(k_levels):
-        print(f"--- VQD* level {m} ---")
-        beta_current = float(beta)
-        trials = []
-        for i in range(n_restarts):
-            print(f"  [restart {i+1}/{n_restarts}, beta={beta_current:.1f}]")
-            x0 = np.random.uniform(-0.25, 0.25, size=params_per)
-            trials.append(one_opt(x0, beta_current))
-        # best by lowest energy
-        trials.sort(key=lambda t: t[0])
-        E_opt, sv_opt, theta_opt, circ_opt, hist = trials[0]
-
-        # Monotonicity safeguard (penalty escalation)
-        attempts = 0
-        tol = 1e-8
-        while m > 0 and E_opt < results["energies"][-1] - tol and attempts < 3:
-            beta_current *= 2.0
-            tmp = []
-            for _ in range(n_restarts):
-                x0 = np.random.uniform(-0.25, 0.25, size=params_per)
-                tmp.append(one_opt(x0, beta_current))
-            tmp.sort(key=lambda t: t[0])
-            E_opt, sv_opt, theta_opt, circ_opt, hist = tmp[0]
-            attempts += 1
-            print(f"  [escalation attempt {attempts}, beta={beta_current:.1f}]")
-
-        # 기록 및 deflation anchor 업데이트
-        results["energies"].append(E_opt)
-        results["states"].append(sv_opt)     # 필요하면 None 대신 실제 Statevector를 저장하도록 변경 가능
-        results["params"].append(theta_opt)
-        results["hist"].append(hist)
-        prev_circuits.append(circ_opt)       # ⬅️ anchor를 "회로"로 저장
-
-        if verbose:
-            if m > 0 and E_opt < results["energies"][-2] - tol:
-                print(f"[VQD*] level {m}: E = {E_opt:.8f} (best of {n_restarts} starts)  [warn: still < level {m-1}]")
-            else:
-                print(f"[VQD*] level {m}: E = {E_opt:.8f} (best of {n_restarts} starts)")
-
-    # 에너지 오름차순 정렬(사용 편의)
-    order = np.argsort(results["energies"])
-    results["energies"] = [results["energies"][i] for i in order]
-    results["states"]   = [results["states"][i]   for i in order]
-    results["params"]   = [results["params"][i]   for i in order]
-    results["hist"]     = [results["hist"][i]     for i in order]
-
-    return results
-
 def vqd_auto(ansatz, H, k_levels=3, *,
-             spin_defaults=(dict(beta=30.0, maxiter=500, method="COBYLA", n_restarts=6),
-                            dict(beta=30.0, maxiter=500, method="COBYLA")),
-             fermion_defaults=(dict(beta=8.0,  maxiter=300, method="COBYLA", n_restarts=8),
-                               dict(beta=8.0,  maxiter=300, method="COBYLA")),
+             spin_defaults=(dict(beta=30.0, maxiter=500, method="Nelder-Mead", n_restarts=6),
+                            dict(beta=30.0, maxiter=500, method="Nelder-Mead")),
+             fermion_defaults=(dict(beta=8.0,  maxiter=300, method="Nelder-Mead", n_restarts=8),
+                               dict(beta=8.0,  maxiter=300, method="Nelder-Mead")),
              use_restarts=True, verbose=True):
     """
     편의 래퍼:
@@ -1214,21 +1045,16 @@ def vqd_auto(ansatz, H, k_levels=3, *,
     """
     is_spin    = getattr(ansatz, 'spin_only_flag', False) and not getattr(ansatz, 'fermion_only_flag', False)
     is_fermion = getattr(ansatz, 'fermion_only_flag', False) and not getattr(ansatz, 'spin_only_flag', False)
-
-    print(f"VQD auto-detected ansatz type: {'spin-only' if is_spin else ('fermion-only' if is_fermion else 'mixed/unknown')}")
-
     if use_restarts:
-        print("=== VQD with restarts ===")
         kwargs = (spin_defaults[0] if is_spin else fermion_defaults[0])
-        return vqd_solve_restarts_aer(ansatz, H, k_levels=k_levels, verbose=verbose, **kwargs)
+        return vqd_solve_restarts(ansatz, H, k_levels=k_levels, verbose=verbose, **kwargs)
     else:
-        print("=== VQD single start ===")
         kwargs = (spin_defaults[1] if is_spin else fermion_defaults[1])
         return vqd_solve(ansatz, H, k_levels=k_levels, verbose=verbose, **kwargs)
 
 
 def continuation_scan_J2(pos, edges, J1=1.0, J2_grid=np.linspace(0,0.6,13), reps=2,
-                         beta=30.0, maxiter=400, n_restarts=4, method="COBYLA",
+                         beta=30.0, maxiter=400, n_restarts=4, method="Nelder-Mead",
                          k_levels=3, verbose=False):
     """
     J2 연속 스캔(웜스타트):
@@ -1277,7 +1103,7 @@ def plot_vqd_iteration_convergence(res, title=None):
     plt.tight_layout(); plt.show()
 
 def sweep_depth_energy(build_ansatz_fn, build_H_fn, reps_list, *,
-                       k_levels=3, beta=30.0, maxiter=400, method="COBYLA",
+                       k_levels=3, beta=30.0, maxiter=400, method="Nelder-Mead",
                        n_restarts=8, title=None, reuse: Dict[int, Dict]=None):
     """
     Vary ansatz depth (reps) and plot E0, E1, ..., up to k_levels-1.
@@ -1381,8 +1207,8 @@ def demo_spin_L1(J1=1.0, J2=0.3, reps=2):
     res  = vqd_auto(
         ans_spin, H_spin, k_levels=3, use_restarts=True, verbose=True,
         spin_defaults=(
-            dict(beta=30.0, maxiter=500, method="COBYLA", n_restarts=10),
-            dict(beta=30.0, maxiter=500, method="COBYLA")
+            dict(beta=30.0, maxiter=500, method="Nelder-Mead", n_restarts=10),
+            dict(beta=30.0, maxiter=500, method="Nelder-Mead")
         )
     )
     print("Energies:", res["energies"])
@@ -1400,13 +1226,12 @@ def demo_spin_L1(J1=1.0, J2=0.3, reps=2):
         build_H_fn=lambda: H_spin,
         reps_list=[1,2,3,4],
         k_levels=3,
-        sweep_kwargs=dict(beta=30.0, maxiter=400, method="COBYLA", n_restarts=6, reuse={current_reps_spin: res})
+        sweep_kwargs=dict(beta=30.0, maxiter=400, method="Nelder-Mead", n_restarts=6, reuse={current_reps_spin: res})
     )
     return res
 
 # ===== Demo wrapper (no auto-exec): L=1 KMH (fermion-only) energies + convergence =====
 def demo_kmh_L1(t=1.0, tp=0.2, lambda_SO=0.1, U=2.0, reps=2):
-    print("KMH parameters: t =", t, ", tp =", tp, ", lambda_SO =", lambda_SO, ", U =", U)
     ans_kmh = HybridVQDAnsatz(
         pos1, E1,
         t=t, tp=tp, lambda_SO=lambda_SO, U=U,
@@ -1418,8 +1243,8 @@ def demo_kmh_L1(t=1.0, tp=0.2, lambda_SO=0.1, U=2.0, reps=2):
     res_kmh  = vqd_auto(
         ans_kmh, H_kmh, k_levels=3, use_restarts=True, verbose=True,
         fermion_defaults=(
-            dict(beta=8.0, maxiter=250, method="COBYLA", n_restarts=6),
-            dict(beta=8.0, maxiter=250, method="COBYLA")
+            dict(beta=8.0, maxiter=250, method="Nelder-Mead", n_restarts=6),
+            dict(beta=8.0, maxiter=250, method="Nelder-Mead")
         )
     )
     print("KMH energies:", res_kmh["energies"])
@@ -1431,7 +1256,7 @@ def demo_kmh_L1(t=1.0, tp=0.2, lambda_SO=0.1, U=2.0, reps=2):
         build_H_fn=lambda: H_kmh,
         reps_list=[1,2,3],
         k_levels=3,
-        sweep_kwargs=dict(beta=8.0, maxiter=200, method="COBYLA", n_restarts=4, reuse={current_reps_e: res_kmh})
+        sweep_kwargs=dict(beta=8.0, maxiter=200, method="Nelder-Mead", n_restarts=4, reuse={current_reps_e: res_kmh})
     )
     return res_kmh
 
@@ -1442,8 +1267,8 @@ def demo_spin_L2(J1=1.0, J2=0.30, reps=2):
     res  = vqd_auto(
         ans_spin, H_spin, k_levels=3, use_restarts=True, verbose=True,
         spin_defaults=(
-            dict(beta=30.0, maxiter=400, method="COBYLA", n_restarts=6),   # ⬅
-            dict(beta=30.0, maxiter=400, method="COBYLA")
+            dict(beta=30.0, maxiter=400, method="Nelder-Mead", n_restarts=6),   # ⬅
+            dict(beta=30.0, maxiter=400, method="Nelder-Mead")
         )
     )
     print("Energies (L=2 spin):", res["energies"])
@@ -1468,12 +1293,11 @@ def demo_spin_L2(J1=1.0, J2=0.30, reps=2):
         build_H_fn=lambda: H_spin,
         reps_list=[1,2,3,4],
         k_levels=3,
-        sweep_kwargs=dict(beta=30.0, maxiter=400, method="COBYLA", n_restarts=6, reuse={current_reps: res})
+        sweep_kwargs=dict(beta=30.0, maxiter=400, method="Nelder-Mead", n_restarts=6, reuse={current_reps: res})
     )
     return res
 
 def demo_kmh_L2(t=1.0, tp=0.2, lambda_SO=0.1, U=2.0, reps=2):
-    print("KMH parameters: t =", t, ", tp =", tp, ", lambda_SO =", lambda_SO, ", U =", U)
     ans_kmh = HybridVQDAnsatz(
         pos2, E2,
         t=t, tp=tp, lambda_SO=lambda_SO, U=U,
@@ -1485,8 +1309,8 @@ def demo_kmh_L2(t=1.0, tp=0.2, lambda_SO=0.1, U=2.0, reps=2):
     res_kmh  = vqd_auto(
         ans_kmh, H_kmh, k_levels=3, use_restarts=True, verbose=True,
         fermion_defaults=(
-            dict(beta=8.0, maxiter=250, method="COBYLA", n_restarts=6),
-            dict(beta=8.0, maxiter=250, method="COBYLA")
+            dict(beta=8.0, maxiter=250, method="Nelder-Mead", n_restarts=6),
+            dict(beta=8.0, maxiter=250, method="Nelder-Mead")
         )
     )
     print("KMH energies (L=2):", res_kmh["energies"])
@@ -1498,7 +1322,7 @@ def demo_kmh_L2(t=1.0, tp=0.2, lambda_SO=0.1, U=2.0, reps=2):
         build_H_fn=lambda: H_kmh,
         reps_list=[1,2,3],
         k_levels=3,
-        sweep_kwargs=dict(beta=8.0, maxiter=200, method="COBYLA", n_restarts=4, reuse={current_reps_e: res_kmh})
+        sweep_kwargs=dict(beta=8.0, maxiter=200, method="Nelder-Mead", n_restarts=4, reuse={current_reps_e: res_kmh})
     )
     return res_kmh
 
@@ -1508,8 +1332,8 @@ def demo_spin_L4(J1=1.0, J2=0.30, reps=2):
     res  = vqd_auto(
         ans_spin, H_spin, k_levels=3, use_restarts=True, verbose=True,
         spin_defaults=(
-            dict(beta=30.0, maxiter=300, method="COBYLA", n_restarts=4),   # ⬅
-            dict(beta=30.0, maxiter=300, method="COBYLA")
+            dict(beta=30.0, maxiter=300, method="Nelder-Mead", n_restarts=4),   # ⬅
+            dict(beta=30.0, maxiter=300, method="Nelder-Mead")
         )
     )
     print("Energies (L=4 spin):", res["energies"])
@@ -1534,7 +1358,7 @@ def demo_spin_L4(J1=1.0, J2=0.30, reps=2):
         build_H_fn=lambda: H_spin,
         reps_list=[1,2,3,4],
         k_levels=3,
-        sweep_kwargs=dict(beta=30.0, maxiter=400, method="COBYLA", n_restarts=6, reuse={current_reps: res})
+        sweep_kwargs=dict(beta=30.0, maxiter=400, method="Nelder-Mead", n_restarts=6, reuse={current_reps: res})
     )
     return res
 
@@ -1550,8 +1374,8 @@ def demo_kmh_L4(t=1.0, tp=0.2, lambda_SO=0.1, U=2.0, reps=2):
     res_kmh  = vqd_auto(
         ans_kmh, H_kmh, k_levels=3, use_restarts=True, verbose=True,
         fermion_defaults=(
-            dict(beta=8.0, maxiter=250, method="COBYLA", n_restarts=6),
-            dict(beta=8.0, maxiter=250, method="COBYLA")
+            dict(beta=8.0, maxiter=250, method="Nelder-Mead", n_restarts=6),
+            dict(beta=8.0, maxiter=250, method="Nelder-Mead")
         )
     )
     print("KMH energies (L=4):", res_kmh["energies"])
@@ -1563,7 +1387,7 @@ def demo_kmh_L4(t=1.0, tp=0.2, lambda_SO=0.1, U=2.0, reps=2):
         build_H_fn=lambda: H_kmh,
         reps_list=[1,2,3],
         k_levels=3,
-        sweep_kwargs=dict(beta=8.0, maxiter=200, method="COBYLA", n_restarts=4, reuse={current_reps_e: res_kmh})
+        sweep_kwargs=dict(beta=8.0, maxiter=200, method="Nelder-Mead", n_restarts=4, reuse={current_reps_e: res_kmh})
     )
     return res_kmh
 # (Optional) Small exact diagonalization for small Pauli Hamiltonians
@@ -1580,7 +1404,7 @@ def exact_eigs_sparse_pauli(H: SparsePauliOp, max_qubits: int = 12):
 
 # ==== (A) Spin-only J1–J2 scan helper ====
 def run_spin_scan(pos, edges, J1=1.0, J2_list=None, reps=2,
-                  beta=30.0, maxiter=500, n_restarts=8, method="COBYLA",
+                  beta=30.0, maxiter=500, n_restarts=8, method="Nelder-Mead",
                   q_points=((np.pi,np.pi),(np.pi,0.0),(0.0,np.pi))):
     if J2_list is None:
         J2_list = np.linspace(0.0, 0.6, 13)  # 0..0.6, 13 points
@@ -1698,7 +1522,7 @@ def spin_scan_continuation_cached(name: str,
                                   beta: float = 30.0,
                                   maxiter: int = 500,
                                   n_restarts: int = 8,
-                                  method: str = "COBYLA",
+                                  method: str = "Nelder-Mead",
                                   q_points=((np.pi, np.pi), (np.pi, 0.0), (0.0, np.pi))):
     """
     Warm-started J2 sweep with caching.
@@ -1746,7 +1570,7 @@ def run_spin_scan_single(name: str, pos, edges, *,
                          beta: float = 30.0,
                          maxiter: int = 500,
                          n_restarts: int = 8,
-                         method: str = "COBYLA",
+                         method: str = "Nelder-Mead",
                          q_points=((np.pi, np.pi), (np.pi, 0.0), (0.0, np.pi))):
     scan, analysis = spin_scan_continuation_cached(
         name, pos, edges,
@@ -1761,13 +1585,13 @@ def run_spin_scan_single(name: str, pos, edges, *,
 
 # === #
 
-def run_spin_only_L1(J1=1.0, J2_list=None, reps=2, beta=30.0, maxiter=500, n_restarts=8, method="COBYLA"):
+def run_spin_only_L1(J1=1.0, J2_list=None, reps=2, beta=30.0, maxiter=500, n_restarts=8, method="Nelder-Mead"):
     return run_spin_scan_single("L=1", pos1, E1, J1=J1, J2_list=J2_list, reps=reps, beta=beta, maxiter=maxiter, n_restarts=n_restarts, method=method)
 
-def run_spin_only_L2(J1=1.0, J2_list=None, reps=2, beta=30.0, maxiter=500, n_restarts=8, method="COBYLA"):
+def run_spin_only_L2(J1=1.0, J2_list=None, reps=2, beta=30.0, maxiter=500, n_restarts=8, method="Nelder-Mead"):
     return run_spin_scan_single("L=2", pos2, E2, J1=J1, J2_list=J2_list, reps=reps, beta=beta, maxiter=maxiter, n_restarts=n_restarts, method=method)
 
-def run_spin_only_L4(J1=1.0, J2_list=None, reps=2, beta=30.0, maxiter=500, n_restarts=8, method="COBYLA"):
+def run_spin_only_L4(J1=1.0, J2_list=None, reps=2, beta=30.0, maxiter=500, n_restarts=8, method="Nelder-Mead"):
     return run_spin_scan_single("L=4", pos4, E4, J1=J1, J2_list=J2_list, reps=reps, beta=beta, maxiter=maxiter, n_restarts=n_restarts, method=method)
 
 # ==== #
@@ -1780,7 +1604,7 @@ def run_and_plot_lattices_spin(lattices: List[Tuple[str, Dict[int, Tuple[float,f
                                beta: float = 30.0,
                                maxiter: int = 500,
                                n_restarts: int = 8,
-                               method: str = "COBYLA"):
+                               method: str = "Nelder-Mead"):
     """
     Run spin-only scans for multiple lattices (e.g., L=1,2,4) efficiently.
     Reuses warm-starts per lattice (via continuation_scan_J2) and caches whole scans.
@@ -1807,3 +1631,16 @@ def run_and_plot_lattices_spin(lattices: List[Tuple[str, Dict[int, Tuple[float,f
     return out
 
 # ==== #
+
+# ===== Demos (energies + iteration/cost convergence + depth sweeps) =====
+# L=1
+res_spin_L1 = demo_spin_L1(J1=1.0, J2=0.30, reps=2)
+
+# === # 
+
+res_kmh_L1  = demo_kmh_L1(t=1.0, tp=0.2, lambda_SO=0.1, U=2.0, reps=2)
+
+# === #
+
+# ===== Spin-only J2 scans (run after demos) =====
+scan_L1, ana_L1 = run_spin_only_L1(J1=1.0, reps=2)

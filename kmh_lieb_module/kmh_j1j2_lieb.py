@@ -1045,10 +1045,16 @@ def vqd_auto(ansatz, H, k_levels=3, *,
     """
     is_spin    = getattr(ansatz, 'spin_only_flag', False) and not getattr(ansatz, 'fermion_only_flag', False)
     is_fermion = getattr(ansatz, 'fermion_only_flag', False) and not getattr(ansatz, 'spin_only_flag', False)
+
+    print(f"VQD auto-detected ansatz type: {'spin-only' if is_spin else ('fermion-only' if is_fermion else 'mixed/unknown')}")
+
     if use_restarts:
+        print("=== VQD with restarts ===")
+        print(f"n_restarts = {(spin_defaults[0] if is_spin else fermion_defaults[0])['n_restarts']}")
         kwargs = (spin_defaults[0] if is_spin else fermion_defaults[0])
         return vqd_solve_restarts(ansatz, H, k_levels=k_levels, verbose=verbose, **kwargs)
     else:
+        print("=== VQD single start ===")
         kwargs = (spin_defaults[1] if is_spin else fermion_defaults[1])
         return vqd_solve(ansatz, H, k_levels=k_levels, verbose=verbose, **kwargs)
 
@@ -1631,16 +1637,3 @@ def run_and_plot_lattices_spin(lattices: List[Tuple[str, Dict[int, Tuple[float,f
     return out
 
 # ==== #
-
-# ===== Demos (energies + iteration/cost convergence + depth sweeps) =====
-# L=1
-res_spin_L1 = demo_spin_L1(J1=1.0, J2=0.30, reps=2)
-
-# === # 
-
-res_kmh_L1  = demo_kmh_L1(t=1.0, tp=0.2, lambda_SO=0.1, U=2.0, reps=2)
-
-# === #
-
-# ===== Spin-only J2 scans (run after demos) =====
-scan_L1, ana_L1 = run_spin_only_L1(J1=1.0, reps=2)

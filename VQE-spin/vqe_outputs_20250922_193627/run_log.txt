@@ -1,0 +1,46 @@
+E_exact = -21.983324  (ground degeneracy k=2)
+[Init] <S^2>≈0.7500, <Sz>≈0.5000  (n=13, dimers=[(0, 1), (2, 3), (4, 7), (5, 8), (9, 10), (11, 12)], singletons=[6])
+
+=== [per hamiltonian] (J1=1.0, J2=0.3, NNN=diagonal) metric=infidelity & energy ===
+  p= 2, run 1: infidelity=8.124324e-01  energy=-18.121933
+  p= 2, run 2: infidelity=8.124335e-01  energy=-18.121933
+  p= 2, run 3: infidelity=8.124335e-01  energy=-18.121933
+  p= 4, run 1: infidelity=8.094227e-01  energy=-18.161801
+  p= 4, run 2: infidelity=8.094239e-01  energy=-18.161800
+  p= 4, run 3: infidelity=8.094252e-01  energy=-18.161801
+  p= 6, run 1: infidelity=4.762360e-01  energy=-20.365357
+  p= 6, run 2: infidelity=4.762493e-01  energy=-20.365356
+  p= 6, run 3: infidelity=4.762334e-01  energy=-20.365352
+  p= 8, run 1: infidelity=4.365557e-01  energy=-20.507800
+  p= 8, run 2: infidelity=4.365142e-01  energy=-20.507799
+  p= 8, run 3: infidelity=4.365434e-01  energy=-20.507800
+
+=== [per edge color] (J1=1.0, J2=0.3, NNN=diagonal) metric=infidelity & energy ===
+  p= 2, run 1: infidelity=6.188672e-01  energy=-19.800946
+  p= 2, run 2: infidelity=6.188636e-01  energy=-19.800945
+  p= 2, run 3: infidelity=6.189065e-01  energy=-19.800945
+  p= 4, run 1: infidelity=2.685293e-01  energy=-20.907906
+  p= 4, run 2: infidelity=2.685798e-01  energy=-20.908138
+  p= 4, run 3: infidelity=2.685840e-01  energy=-20.908138
+  p= 6, run 1: infidelity=2.226665e-01  energy=-21.387659
+  p= 6, run 2: infidelity=2.226412e-01  energy=-21.387660
+  p= 6, run 3: infidelity=2.226511e-01  energy=-21.387660
+  p= 8, run 1: infidelity=1.799511e-01  energy=-21.534194
+  p= 8, run 2: infidelity=1.799398e-01  energy=-21.534193
+  p= 8, run 3: infidelity=1.799765e-01  energy=-21.534194
+
+=== [per edge] (J1=1.0, J2=0.3, NNN=diagonal) metric=infidelity & energy ===
+  p= 2, run 1: infidelity=3.329024e-02  energy=-21.774314
+  p= 2, run 2: infidelity=3.328509e-02  energy=-21.774313
+  p= 2, run 3: infidelity=3.329344e-02  energy=-21.774314
+  p= 4, run 1: infidelity=2.613779e-03  energy=-21.961426
+  p= 4, run 2: infidelity=2.607349e-03  energy=-21.961435
+  p= 4, run 3: infidelity=2.610402e-03  energy=-21.961438
+  p= 6, run 1: infidelity=2.272430e-04  energy=-21.980793
+  p= 6, run 2: infidelity=2.284871e-04  energy=-21.980786
+  p= 6, run 3: infidelity=2.279945e-04  energy=-21.980791
+  p= 8, run 1: infidelity=2.272517e-04  energy=-21.980794
+  p= 8, run 2: infidelity=8.235059e-05  energy=-21.982342
+  p= 8, run 3: infidelity=9.100498e-05  energy=-21.982292
+
+All artifacts saved under: ./vqe_outputs_20250922_193627

@@ -1,0 +1,5 @@
+[Init] <S^2>≈0.7500, <Sz>≈0.5000  (n=13, dimers=[(0, 1), (2, 3), (4, 7), (5, 8), (9, 10), (11, 12)], singletons=[6])
+
+===== [SWEEP] J2_0.00  (J1=1.0, P=8, ansatz=per edge) =====
+E_exact = -23.777138  (ground degeneracy k=2)
+  J2_0.00, run 1: infidelity=3.559562e-04  energy=-23.772542

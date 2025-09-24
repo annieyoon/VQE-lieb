@@ -1,0 +1,47 @@
+[Init] <S^2>≈0.7500, <Sz>≈0.5000  (n=13, dimers=[(0, 1), (2, 3), (4, 7), (5, 8), (9, 10), (11, 12)], singletons=[6])
+
+===== [SWEEP] J2_0.00  (J1=1.0, P=8, ansatz=per edge) =====
+E_exact = -23.777138  (ground degeneracy k=2)
+  J2_0.00, run 1: infidelity=9.598277e-04  energy=-23.765479
+
+===== [SWEEP] J2_0.05  (J1=1.0, P=8, ansatz=per edge) =====
+E_exact = -23.468301  (ground degeneracy k=2)
+  J2_0.05, run 1: infidelity=7.401439e-04  energy=-23.459019
+
+===== [SWEEP] J2_0.10  (J1=1.0, P=8, ansatz=per edge) =====
+E_exact = -23.162972  (ground degeneracy k=2)
+  J2_0.10, run 1: infidelity=3.575371e-04  energy=-23.158707
+
+===== [SWEEP] J2_0.15  (J1=1.0, P=8, ansatz=per edge) =====
+E_exact = -22.861441  (ground degeneracy k=2)
+  J2_0.15, run 1: infidelity=2.604374e-04  energy=-22.858175
+
+===== [SWEEP] J2_0.20  (J1=1.0, P=8, ansatz=per edge) =====
+E_exact = -22.564045  (ground degeneracy k=2)
+  J2_0.20, run 1: infidelity=5.381055e-04  energy=-22.558385
+
+===== [SWEEP] J2_0.25  (J1=1.0, P=8, ansatz=per edge) =====
+E_exact = -22.271181  (ground degeneracy k=2)
+  J2_0.25, run 1: infidelity=2.453469e-04  energy=-22.268310
+
+===== [SWEEP] J2_0.30  (J1=1.0, P=8, ansatz=per edge) =====
+E_exact = -21.983324  (ground degeneracy k=2)
+  J2_0.30, run 1: infidelity=2.309076e-04  energy=-21.980650
+
+===== [SWEEP] J2_0.35  (J1=1.0, P=8, ansatz=per edge) =====
+E_exact = -21.701051  (ground degeneracy k=2)
+  J2_0.35, run 1: infidelity=8.794700e-04  energy=-21.692898
+
+===== [SWEEP] J2_0.40  (J1=1.0, P=8, ansatz=per edge) =====
+E_exact = -21.425089  (ground degeneracy k=2)
+  J2_0.40, run 1: infidelity=6.305766e-04  energy=-21.420231
+
+===== [SWEEP] J2_0.45  (J1=1.0, P=8, ansatz=per edge) =====
+E_exact = -21.156416  (ground degeneracy k=2)
+  J2_0.45, run 1: infidelity=3.112535e-02  energy=-21.031799
+
+===== [SWEEP] J2_0.50  (J1=1.0, P=8, ansatz=per edge) =====
+E_exact = -20.896800  (ground degeneracy k=2)
+  J2_0.50, run 1: infidelity=1.175108e-03  energy=-20.886882
+
+All artifacts saved under: ./vqe_sweep_20250923_024334

@@ -1,6 +1,6 @@
 from kmh_j1j2_lieb_correlation import *
 
-spin_defaults=(dict(beta=30.0, maxiter=500, method="COBYLA", n_restarts=6),
+spin_defaults=(dict(beta=30.0, maxiter=500, method="COBYLA", n_restarts=10),
                             dict(beta=30.0, maxiter=500, method="COBYLA"))
 
 

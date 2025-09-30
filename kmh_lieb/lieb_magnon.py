@@ -362,6 +362,53 @@ def split_J_channels(pos, edges, J2_mode: str = 'diag'):
     return sorted(J1_h), sorted(J1_v), sorted(J2_dA), sorted(J2_dB)
 
 
+# ---------- helper: list oriented triangles for scalar chirality (uses J2 diagonals) ----------
+def find_chiral_triangles(pos, edges, J2_mode: str = 'diag'):
+    """
+    Return a sorted list of *oriented* triangles (i,j,k) suitable for
+    χ_{ijk} = ⟨ S_i · (S_j × S_k) ⟩ measurement.
+
+    We build triangles consisting of two NN edges and one diagonal NNN (from J2_mode='diag').
+    Orientation is chosen to have positive signed area so that chirality sign is consistent.
+    """
+    # NN and NNN path map
+    NN = { _sort_edge(*e) for e in edges }
+    NNN, nnn_paths = find_NNN_pairs(edges)
+
+    # Keep only diagonal NNN pairs from the J2 split (two-step straight pairs do not form triangles)
+    _, _, J2_dA, J2_dB = split_J_channels(pos, edges, J2_mode=J2_mode)
+    diag_pairs = set(J2_dA) | set(J2_dB)
+
+    def orient(i, j, k):
+        (xi, yi), (xj, yj), (xk, yk) = pos[i], pos[j], pos[k]
+        area = (xj - xi) * (yk - yi) - (xk - xi) * (yj - yi)
+        if area > 0:
+            return (i, j, k)
+        elif area < 0:
+            return (k, j, i)  # flip to make area positive
+        else:
+            return None  # collinear / degenerate (shouldn't happen on our grid)
+
+    seen = set()
+    tris = []
+    for (a, b) in diag_pairs:
+        key = _sort_edge(a, b)
+        commons = nnn_paths.get(key, set())
+        for j in commons:
+            if _sort_edge(a, j) in NN and _sort_edge(j, b) in NN:
+                tri = orient(a, j, b)
+                if tri is None:
+                    continue
+                # de-duplicate by unordered set of vertices
+                ukey = tuple(sorted(tri))
+                if ukey in seen:
+                    continue
+                seen.add(ukey)
+                tris.append(tri)
+    # stable order for reproducibility
+    return sorted(tris)
+
+
 ### ======================= ### Symmetric ansatz (spin-only)
 class SpinJ1J2SymAnsatz:
     """
@@ -1535,7 +1582,8 @@ def spin_scan_continuation_cached(name: str,
                                   method: str = "Nelder-Mead",
                                   q_points=((np.pi, np.pi), (np.pi, 0.0), (0.0, np.pi)),
                                   J2_mode: str = 'diag',
-                                  seed_type: str = 'triad'):
+                                  seed_type: str = 'triad',
+                                  chi_triples: list = None):
     """
     Warm-started J2 sweep with caching.
     Uses `continuation_scan_J2` to reuse previous-theta between consecutive J2,
@@ -1546,12 +1594,14 @@ def spin_scan_continuation_cached(name: str,
     if J2_list is None:
         J2_list = np.linspace(0.0, 0.6, 13)
     J2_list = np.asarray(J2_list, float)
+    chi_key = None if chi_triples is None else tuple(tuple(map(int, t)) for t in chi_triples)
     cache_key = (name,
                  tuple(np.round(J2_list, 12)),
                  int(reps), float(J1),
                  float(beta), int(maxiter), int(n_restarts),
                  method, J2_mode, seed_type,
-                 tuple(tuple(map(float, q)) for q in q_points))
+                 tuple(tuple(map(float, q)) for q in q_points),
+                 chi_key)
     if cache_key in _SPIN_SCAN_CACHE:
         return _SPIN_SCAN_CACHE[cache_key]
 
@@ -1565,6 +1615,8 @@ def spin_scan_continuation_cached(name: str,
 
     # Convert to compact 'scan' dict and compute S(q) only once per J2 (ground state)
     scan = {"J2": [], "E0": [], "E1": [], "E2": [], "Sq": {q: [] for q in q_points}}
+    if chi_triples is not None:
+        scan["chi"] = {t: [] for t in chi_triples}
     for (j2, res) in res_list:
         E0, E1, E2 = [float(e) for e in res["energies"][:3]]
         gs = res["states"][0]
@@ -1572,6 +1624,10 @@ def spin_scan_continuation_cached(name: str,
         scan["E0"].append(E0); scan["E1"].append(E1); scan["E2"].append(E2)
         for q in q_points:
             scan["Sq"][q].append(float(spin_structure_factor(gs, pos, q)))
+        if chi_triples is not None:
+            chi_vals = measure_chirality(gs, pos, chi_triples)
+            for t in chi_triples:
+                scan["chi"][t].append(float(chi_vals[t]))
 
     analysis = analyze_spin_scan(scan, pos)
     _SPIN_SCAN_CACHE[cache_key] = (scan, analysis)
@@ -1661,17 +1717,24 @@ def run_multi_L_scan(lattices, *, J1=1.0, J2_list=None, reps=2,
     """
     out = {}
     for (name, pos, edges) in lattices:
+        # Prepare optional chirality triangles if requested
+        chi_tris = None
+        if 'chirality' in obs_flags:
+            chi_tris = find_chiral_triangles(pos, edges, J2_mode=J2_mode)
+
         scan, analysis = spin_scan_continuation_cached(
             name, pos, edges,
             J1=J1, J2_list=J2_list, reps=reps,
             beta=beta, maxiter=maxiter,
             n_restarts=n_restarts, method=method,
-            J2_mode=J2_mode, seed_type=seed_type
+            J2_mode=J2_mode, seed_type=seed_type,
+            chi_triples=chi_tris
         )
         obs = {}
         if 'Sq' in obs_flags:
             obs['Sq'] = scan['Sq']
-        # placeholders for chi/dimer/S2 if added later
+        if 'chirality' in obs_flags and 'chi' in scan:
+            obs['chi'] = scan['chi']
         out[name] = {'scan': scan, 'analysis': analysis, 'obs': obs}
     return out
 
@@ -1831,7 +1894,7 @@ multi = run_multi_L_scan(
     method="Nelder-Mead",
     J2_mode='diag',
     seed_type='triad',
-    obs_flags=('Sq',)
+    obs_flags=('Sq','chirality')
 )
 
 # 예: 네엘점 (π,π)에서 Sq 값을 모아 무한계 한계 추정

@@ -1647,11 +1647,6 @@ def run_and_plot_lattices_spin(lattices: List[Tuple[str, Dict[int, Tuple[float,f
 
 # ==== #
 
-# ==== #
-if __name__ == "__main__":
-    # Optional: put demo calls here if executing this file directly
-    pass
-
 ### ======================= ### Scaling / multi-L scan + extrapolation
 # ==== Scaling/scan helpers ====
 import json
@@ -1747,3 +1742,102 @@ def save_scan_bundle(path,name,scan,analysis,obs=None,meta=None):
     if obs is not None: bundle['obs']=obs
     if meta is not None: bundle['meta']=meta
     with open(path,'w') as f: json.dump(bundle,f,indent=2)
+
+# L=1 scan
+scan1, analysis1 = run_spin_only_L1(
+    J1=1.0,
+    J2_list=np.linspace(0.0, 0.6, 13),
+    reps=2,
+    beta=30.0,
+    maxiter=400,
+    n_restarts=6,
+    method="Nelder-Mead",
+    J2_mode='diag',
+    seed_type='triad'
+)
+print("L=1 ground energies:", scan1["E0"])
+print("L=1 gap minimum near J2 =", analysis1["J2_gapmin"])
+
+# L=2 scan
+scan2, analysis2 = run_spin_only_L2(
+    J1=1.0,
+    J2_list=np.linspace(0.0, 0.6, 13),
+    reps=2,
+    beta=30.0,
+    maxiter=400,
+    n_restarts=6,
+    method="Nelder-Mead",
+    J2_mode='diag',
+    seed_type='triad'
+)
+print("L=2 ground energies:", scan2["E0"])
+print("L=2 gap minimum near J2 =", analysis2["J2_gapmin"])
+
+# L=4 scan
+scan4, analysis4 = run_spin_only_L4(
+    J1=1.0,
+    J2_list=np.linspace(0.0, 0.6, 13),
+    reps=2,
+    beta=30.0,
+    maxiter=400,
+    n_restarts=6,
+    method="Nelder-Mead",
+    J2_mode='diag',
+    seed_type='triad'
+)
+print("L=4 ground energies:", scan4["E0"])
+print("L=4 gap minimum near J2 =", analysis4["J2_gapmin"])
+
+lattices = [("L=1", pos1, E1), ("L=2", pos2, E2), ("L=4", pos4, E4)]
+
+out = run_and_plot_lattices_spin(
+    lattices,
+    J1=1.0,
+    J2_list=np.linspace(0.0, 0.6, 13),
+    reps=2,
+    beta=30.0,
+    maxiter=400,
+    n_restarts=6,
+    method="Nelder-Mead",
+    J2_mode='diag',
+    seed_type='triad'
+)
+
+evals = evaluate_seed_family(
+    pos1, E1,
+    J1=1.0, J2=0.3,
+    reps_list=(1, 2, 3),
+    seed_types=('triad', 'dimer', 'hybrid'),
+    beta=20.0,
+    maxiter=200,
+    n_restarts=4,
+    method="Nelder-Mead",
+    k_levels=3,
+    ed_max_qubits=12
+)
+
+summary = summarize_seed_evaluation(evals)
+print("Seed performance summary:")
+print(summary)
+
+multi = run_multi_L_scan(
+    [("L=1", pos1, E1), ("L=2", pos2, E2), ("L=4", pos4, E4)],
+    J1=1.0,
+    J2_list=np.linspace(0.0, 0.6, 13),
+    reps=2,
+    beta=30.0,
+    maxiter=400,
+    n_restarts=6,
+    method="Nelder-Mead",
+    J2_mode='diag',
+    seed_type='triad',
+    obs_flags=('Sq',)
+)
+
+# 예: 네엘점 (π,π)에서 Sq 값을 모아 무한계 한계 추정
+points = {name: multi[name]['obs']['Sq'][(np.pi, np.pi)][0] for name in multi}
+L_values = {"L=1": 1, "L=2": 2, "L=4": 4}
+
+result = finite_size_extrapolation(points, L_values, kind='linear_1_over_L')
+print("Finite-size extrapolation:", result)
+

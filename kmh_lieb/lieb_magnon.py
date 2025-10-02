@@ -6,7 +6,111 @@ from typing import List, Tuple, Dict
 from qiskit import QuantumCircuit
 from qiskit.quantum_info import Statevector, SparsePauliOp, Pauli
 from itertools import combinations
+#%% [A] I/O helpers (CSV/JSON dump & plot-from-file)
+import os, csv
 
+def _ensure_dir(path: str):
+    os.makedirs(path, exist_ok=True)
+
+def _write_csv(path: str, header, rows):
+    _ensure_dir(os.path.dirname(path) or '.')
+    with open(path, 'w', newline='') as f:
+        w = csv.writer(f)
+        if header: w.writerow(header)
+        w.writerows(rows)
+
+def dump_scan_to_csv(scan, out_dir: str, tag: str = "scan"):
+    _ensure_dir(out_dir)
+    J2 = list(map(float, scan["J2"]))
+    q_keys = list(scan["Sq"].keys())
+    header = ["J2","E0","E1","E2"] + [f"Sq_{q}" for q in q_keys]
+    rows = []
+    for i in range(len(J2)):
+        row = [J2[i], float(scan["E0"][i]), float(scan["E1"][i]), float(scan["E2"][i])]
+        for q in q_keys: row.append(float(scan["Sq"][q][i]))
+        rows.append(row)
+    _write_csv(os.path.join(out_dir, f"scan_{tag}.csv"), header, rows)
+
+def dump_chirality_to_csv(scan, out_dir: str, tag: str = "chi"):
+    if "chi" not in scan: return
+    _ensure_dir(out_dir)
+    J2 = list(map(float, scan["J2"]))
+    tris = list(scan["chi"].keys())
+    header = ["J2"] + [f"chi_{t}" for t in tris] + ["chi_mean_abs"]
+    rows = []
+    for i in range(len(J2)):
+        vals = [float(scan["chi"][t][i]) for t in tris]
+        mean_abs = float(np.mean(np.abs(vals))) if len(vals)>0 else 0.0
+        rows.append([J2[i]] + vals + [mean_abs])
+    _write_csv(os.path.join(out_dir, f"chi_{tag}.csv"), header, rows)
+
+def dump_meta_json(meta: dict, out_dir: str, tag: str):
+    _ensure_dir(out_dir)
+    import json as _json
+    with open(os.path.join(out_dir, f"meta_{tag}.json"), 'w') as f:
+        _json.dump(meta, f, indent=2)
+
+def dump_vqd_convergence_csv(res: dict, out_dir: str, tag: str):
+    # conv_{tag}_level{m}.csv  with columns: iter,E,cost,ov_0,...,ov_{m-1}
+    _ensure_dir(out_dir)
+    for m, hist in enumerate(res.get("hist", [])):
+        E = list(map(float, hist.get("E", [])))
+        C = list(map(float, hist.get("cost", [])))
+        O = hist.get("overlaps", [])
+        n_iter = max(len(E), len(C), len(O))
+        header = ["iter","E","cost"] + [f"ov_{r}" for r in range(m)]
+        rows = []
+        for t in range(n_iter):
+            e = E[t] if t < len(E) else ""
+            c = C[t] if t < len(C) else ""
+            ovs = O[t] if t < len(O) else []
+            rows.append([t, e, c] + [float(ovs[r]) if r < len(ovs) else "" for r in range(m)])
+        _write_csv(os.path.join(out_dir, f"conv_{tag}_level{m}.csv"), header, rows)
+
+# ---- “파일만 읽어” 그리는 도우미 (재계산 없이 스타일 바꿔 쓰기) ----
+def plot_scan_from_csv(csv_path: str, q_columns=None, title_prefix: str = None):
+    import pandas as _pd
+    df = _pd.read_csv(csv_path)
+    J2 = df["J2"].values
+    plt.figure(figsize=(11,4))
+    plt.subplot(1,2,1)
+    for col in ["E0","E1","E2"]:
+        if col in df.columns: plt.plot(J2, df[col].values, '-o', label=col)
+    plt.xlabel('J2'); plt.ylabel('Energy'); plt.legend()
+    plt.title((title_prefix+" ") if title_prefix else '' + 'VQD energies vs J2')
+    plt.subplot(1,2,2)
+    if q_columns is None: q_columns = [c for c in df.columns if c.startswith('Sq_')]
+    for col in q_columns:
+        plt.plot(J2, df[col].values, '-o', label=col)
+    plt.xlabel('J2'); plt.ylabel('S(q)'); plt.legend()
+    plt.title((title_prefix+" ") if title_prefix else '' + 'Spin structure factors')
+    plt.tight_layout(); plt.show()
+
+def plot_chirality_from_csv(csv_path: str, which: str = 'mean', max_tris: int = 6, title: str = None):
+    import pandas as _pd
+    df = _pd.read_csv(csv_path)
+    J2 = df['J2'].values
+    if which == 'mean' and 'chi_mean_abs' in df.columns:
+        plt.plot(J2, df['chi_mean_abs'].values, '-o')
+        plt.xlabel('J2'); plt.ylabel(r'⟨|χ|⟩'); 
+        if title: plt.title(title); plt.tight_layout(); plt.show(); return
+    cols = [c for c in df.columns if c.startswith('chi_') and c != 'chi_mean_abs'][:max_tris]
+    for c in cols: plt.plot(J2, df[c].values, '-o', label=c)
+    plt.xlabel('J2'); plt.ylabel(r'χ'); 
+    if title: plt.title(title)
+    plt.legend(); plt.tight_layout(); plt.show()
+
+def plot_heatmap_from_csv(csv_path: str, title: str = None, vmin=None, vmax=None, cmap='bwr'):
+    import pandas as _pd
+    df = _pd.read_csv(csv_path, index_col=0)
+    mat = df.values
+    plt.figure(figsize=(5,4))
+    im = plt.imshow(mat, origin='lower', cmap=cmap, vmin=vmin, vmax=vmax)
+    plt.colorbar(im)
+    plt.xticks(range(len(df.columns)), df.columns, rotation=90)
+    plt.yticks(range(len(df.index)), df.index)
+    if title: plt.title(title)
+    plt.tight_layout(); plt.show()
 # === # 
 
 def _sort_edge(a,b): 
@@ -1806,101 +1910,142 @@ def save_scan_bundle(path,name,scan,analysis,obs=None,meta=None):
     if meta is not None: bundle['meta']=meta
     with open(path,'w') as f: json.dump(bundle,f,indent=2)
 
-# L=1 scan
-scan1, analysis1 = run_spin_only_L1(
-    J1=1.0,
-    J2_list=np.linspace(0.0, 0.6, 13),
-    reps=2,
-    beta=30.0,
-    maxiter=400,
-    n_restarts=6,
-    method="Nelder-Mead",
-    J2_mode='diag',
-    seed_type='triad'
+#%% [C] Spin-correlation matrices (for heatmaps) + CSV dump
+def corr_matrix_SdotS(state, pos):
+    sites = sorted(pos.keys()); n = len(sites)
+    M = np.zeros((n, n), dtype=float)
+    cache = {}
+    for a_i, i in enumerate(sites):
+        for b_j, j in enumerate(sites[a_i:], start=a_i):
+            key = (i, j) if i <= j else (j, i)
+            if key not in cache:
+                prepared = _prep_SdotS_prepared(pos, key[0], key[1])
+                cache[key] = expval_from_prepared(state, prepared)
+            val = float(cache[key])
+            M[a_i, b_j] = val; M[b_j, a_i] = val
+    return M, sites
+
+def corr_matrix_SzSz(state, pos):
+    sites = sorted(pos.keys()); n = len(sites)
+    M = np.zeros((n, n), dtype=float)
+    # diagonal: <S_i^z S_i^z> = 1/4
+    for a_i, i in enumerate(sites):
+        for b_j, j in enumerate(sites):
+            if i == j:
+                M[a_i, b_j] = 0.25
+            else:
+                lbl = _pauli_label_twoq(n=len(sites), i_site=sites.index(i), j_site=sites.index(j), axis='Z')
+                op = SparsePauliOp.from_list([(lbl, 0.25)])
+                M[a_i, b_j] = float(np.real(state.expectation_value(op)))
+    return M, sites
+
+def dump_corr_matrix_csv(M, sites, out_path: str):
+    _ensure_dir(os.path.dirname(out_path) or '.')
+    import pandas as _pd
+    _pd.DataFrame(M, index=sites, columns=sites).to_csv(out_path)
+
+def compute_and_dump_corr_for_L(name, pos, edges, *,
+                                J1=1.0, J2=0.3, reps=2, beta=30.0, maxiter=400,
+                                method='Nelder-Mead', n_restarts=6,
+                                kind: str = 'SdotS', out_dir: str = './exports'):
+    ans = SpinJ1J2SymAnsatz(pos, edges, J1=J1, J2=J2, reps=reps)
+    H, _ = build_J1J2_spin_pauli(pos, edges, J1=J1, J2=J2)
+    res = vqd_solve_restarts(ans, H, k_levels=1, beta=beta, maxiter=maxiter,
+                             method=method, n_restarts=n_restarts, verbose=False)
+    gs = res['states'][0]
+    if kind.lower() == 'sdots':
+        M, sites = corr_matrix_SdotS(gs, pos)
+        fname = f"corr_SdotS_{name}_J2_{J2:.3f}.csv"
+    else:
+        M, sites = corr_matrix_SzSz(gs, pos)
+        fname = f"corr_SzSz_{name}_J2_{J2:.3f}.csv"
+    dump_corr_matrix_csv(M, sites, os.path.join(out_dir, fname))
+    return M, sites
+
+
+#%% [D] High-level runners: compute & dump (no plotting)
+def compute_and_dump_scan(name, pos, edges, *,
+                          J1: float = 1.0,
+                          J2_list = None,
+                          reps: int = 2,
+                          beta: float = 30.0,
+                          maxiter: int = 500,
+                          n_restarts: int = 8,
+                          method: str = "Nelder-Mead",
+                          q_points=((np.pi, np.pi), (np.pi, 0.0), (0.0, np.pi)),
+                          J2_mode: str = 'diag',
+                          seed_type: str = 'triad',
+                          out_dir: str = './exports',
+                          with_chirality: bool = True):
+    chi_tris = find_chiral_triangles(pos, edges, J2_mode=J2_mode) if with_chirality else None
+    scan, analysis = spin_scan_continuation_cached(
+        name, pos, edges,
+        J1=J1, J2_list=J2_list, reps=reps,
+        beta=beta, maxiter=maxiter, n_restarts=n_restarts, method=method,
+        q_points=q_points, J2_mode=J2_mode, seed_type=seed_type,
+        chi_triples=chi_tris
+    )
+    tag = name.replace(' ', '_')
+    dump_scan_to_csv(scan, out_dir, tag=tag)
+    dump_chirality_to_csv(scan, out_dir, tag=tag)
+    meta = {
+        'name': name, 'J1': J1, 'reps': reps, 'J2_list': list(map(float, scan['J2'])),
+        'q_points': [[float(q[0]), float(q[1])] for q in q_points],
+        'J2_mode': J2_mode, 'seed_type': seed_type,
+        'pos': {int(k): list(map(float,v)) for k,v in pos.items()},
+        'edges': [list(map(int,e)) for e in edges],
+        'chi_triples': [list(map(int,t)) for t in chi_tris] if chi_tris is not None else None
+    }
+    dump_meta_json(meta, out_dir, tag=tag)
+    return scan, analysis
+
+def compute_and_dump_convergence(name, pos, edges, *,
+                                 J1=1.0, J2=0.3, reps=2,
+                                 beta=30.0, maxiter=400, method='Nelder-Mead', n_restarts=6,
+                                 out_dir: str = './exports'):
+    ans = SpinJ1J2SymAnsatz(pos, edges, J1=J1, J2=J2, reps=reps)
+    H, _ = build_J1J2_spin_pauli(pos, edges, J1=J1, J2=J2)
+    res = vqd_solve_restarts(ans, H, k_levels=3, beta=beta, maxiter=maxiter,
+                             method=method, n_restarts=n_restarts, verbose=False)
+    tag = f"{name}_J2_{J2:.3f}".replace(' ', '_')
+    dump_vqd_convergence_csv(res, out_dir, tag)
+    return res
+#%% [E1] (계산+저장) L=1 스캔 & 수렴 한 번만 실행
+scan1, analysis1 = compute_and_dump_scan(
+    "L=1", pos1, E1,
+    J1=1.0, J2_list=np.linspace(0.0,0.6,13),
+    reps=2, beta=30.0, maxiter=400, n_restarts=6,
+    method="Nelder-Mead", J2_mode='diag', seed_type='triad',
+    out_dir="./exports", with_chirality=True
 )
-print("L=1 ground energies:", scan1["E0"])
-print("L=1 gap minimum near J2 =", analysis1["J2_gapmin"])
-
-# L=2 scan
-scan2, analysis2 = run_spin_only_L2(
-    J1=1.0,
-    J2_list=np.linspace(0.0, 0.6, 13),
-    reps=2,
-    beta=30.0,
-    maxiter=400,
-    n_restarts=6,
-    method="Nelder-Mead",
-    J2_mode='diag',
-    seed_type='triad'
-)
-print("L=2 ground energies:", scan2["E0"])
-print("L=2 gap minimum near J2 =", analysis2["J2_gapmin"])
-
-# L=4 scan
-scan4, analysis4 = run_spin_only_L4(
-    J1=1.0,
-    J2_list=np.linspace(0.0, 0.6, 13),
-    reps=2,
-    beta=30.0,
-    maxiter=400,
-    n_restarts=6,
-    method="Nelder-Mead",
-    J2_mode='diag',
-    seed_type='triad'
-)
-print("L=4 ground energies:", scan4["E0"])
-print("L=4 gap minimum near J2 =", analysis4["J2_gapmin"])
-
-lattices = [("L=1", pos1, E1), ("L=2", pos2, E2), ("L=4", pos4, E4)]
-
-out = run_and_plot_lattices_spin(
-    lattices,
-    J1=1.0,
-    J2_list=np.linspace(0.0, 0.6, 13),
-    reps=2,
-    beta=30.0,
-    maxiter=400,
-    n_restarts=6,
-    method="Nelder-Mead",
-    J2_mode='diag',
-    seed_type='triad'
+res_conv_L1 = compute_and_dump_convergence(
+    "L=1", pos1, E1,
+    J1=1.0, J2=0.30, reps=2,
+    beta=30.0, maxiter=400, method="Nelder-Mead", n_restarts=6,
+    out_dir="./exports"
 )
 
-evals = evaluate_seed_family(
-    pos1, E1,
-    J1=1.0, J2=0.3,
-    reps_list=(1, 2, 3),
-    seed_types=('triad', 'dimer', 'hybrid'),
-    beta=20.0,
-    maxiter=200,
-    n_restarts=4,
-    method="Nelder-Mead",
-    k_levels=3,
-    ed_max_qubits=12
-)
+#%% [E2] (플롯 전용) L=1 — Energies/S(q) vs J2 (CSV에서 읽어)
+plot_scan_from_csv("./exports/scan_L=1.csv", title_prefix="L=1")
 
-summary = summarize_seed_evaluation(evals)
-print("Seed performance summary:")
-print(summary)
+#%% [E3] (플롯 전용) L=1 — VQD 수렴 그래프 (레벨별 CSV에서 읽어)
+import pandas as pd
+for m in (0,1,2):
+    df = pd.read_csv(f"./exports/conv_L=1_J2_0.300_level{m}.csv")
+    plt.figure(figsize=(5,3)); plt.plot(df["iter"], df["E"], label=f"E (level {m})")
+    plt.xlabel("iter"); plt.ylabel("Energy"); plt.legend(); plt.tight_layout(); plt.show()
+    plt.figure(figsize=(5,3)); plt.plot(df["iter"], df["cost"], label=f"Cost (level {m})")
+    plt.xlabel("iter"); plt.ylabel("Cost"); plt.legend(); plt.tight_layout(); plt.show()
 
-multi = run_multi_L_scan(
-    [("L=1", pos1, E1), ("L=2", pos2, E2), ("L=4", pos4, E4)],
-    J1=1.0,
-    J2_list=np.linspace(0.0, 0.6, 13),
-    reps=2,
-    beta=30.0,
-    maxiter=400,
-    n_restarts=6,
-    method="Nelder-Mead",
-    J2_mode='diag',
-    seed_type='triad',
-    obs_flags=('Sq','chirality')
-)
+#%% [E4] (플롯 전용) L=1 — Chirality (CSV에서 읽어)
+plot_chirality_from_csv("./exports/chi_L=1.csv", which='mean', title="L=1 ⟨|χ|⟩")
+# 삼각형별 보고 싶으면:
+# plot_chirality_from_csv("./exports/chi_L=1.csv", which='tri', max_tris=6, title="L=1 χ (triangles)")
 
-# 예: 네엘점 (π,π)에서 Sq 값을 모아 무한계 한계 추정
-points = {name: multi[name]['obs']['Sq'][(np.pi, np.pi)][0] for name in multi}
-L_values = {"L=1": 1, "L=2": 2, "L=4": 4}
+#%% [E5] (계산+저장) L=1 — Spin correlation heatmap CSV 만들기 (한 번만)
+compute_and_dump_corr_for_L("L=1", pos1, E1, J2=0.30, kind='SdotS', out_dir="./exports")
+# compute_and_dump_corr_for_L("L=1", pos1, E1, J2=0.30, kind='SzSz', out_dir="./exports")
 
-result = finite_size_extrapolation(points, L_values, kind='linear_1_over_L')
-print("Finite-size extrapolation:", result)
-
+#%% [E6] (플롯 전용) L=1 — Heatmap (CSV에서 읽어)
+plot_heatmap_from_csv("./exports/corr_SdotS_L=1_J2_0.300.csv", title="L=1  ⟨S·S⟩", cmap='bwr')
+# plot_heatmap_from_csv("./exports/corr_SzSz_L=1_J2_0.300.csv", title="L=1  ⟨S^z S^z⟩", cmap='bwr') 

@@ -21,6 +21,21 @@ def _write_csv(path: str, header, rows):
         if header: w.writerow(header)
         w.writerows(rows)
 
+# === Output directory resolver ===
+def _resolve_out_dir(out_dir):
+    """
+    Resolve 'auto'/None to an exports folder derived from PAPERMILL_OUTPUT_PATH.
+    If PAPERMILL_OUTPUT_PATH is unset, default to './exports'.
+    """
+    if out_dir is None or (isinstance(out_dir, str) and out_dir.lower() == 'auto'):
+        output_nb = os.environ.get("PAPERMILL_OUTPUT_PATH")
+        if output_nb:
+            base, _ = os.path.splitext(output_nb)
+            out_dir = base + "_exports"
+        else:
+            out_dir = "./exports"
+    return out_dir
+
 
 # === Additional CSV/IO helpers ===
 def dump_Sq_grid_to_csv(Sq_grid, qxs, qys, out_path):
@@ -64,7 +79,8 @@ def set_run_seed(seed: int):
     random.seed(seed)
     return seed
 
-def dump_scan_to_csv(scan, out_dir: str, tag: str = "scan"):
+def dump_scan_to_csv(scan, out_dir: str = "auto", tag: str = "scan"):
+    out_dir = _resolve_out_dir(out_dir)
     _ensure_dir(out_dir)
     J2 = list(map(float, scan["J2"]))
     q_keys = list(scan["Sq"].keys())
@@ -76,8 +92,9 @@ def dump_scan_to_csv(scan, out_dir: str, tag: str = "scan"):
         rows.append(row)
     _write_csv(os.path.join(out_dir, f"scan_{tag}.csv"), header, rows)
 
-def dump_chirality_to_csv(scan, out_dir: str, tag: str = "chi"):
+def dump_chirality_to_csv(scan, out_dir: str = "auto", tag: str = "chi"):
     if "chi" not in scan: return
+    out_dir = _resolve_out_dir(out_dir)
     _ensure_dir(out_dir)
     J2 = list(map(float, scan["J2"]))
     tris = list(scan["chi"].keys())
@@ -89,13 +106,15 @@ def dump_chirality_to_csv(scan, out_dir: str, tag: str = "chi"):
         rows.append([J2[i]] + vals + [mean_abs])
     _write_csv(os.path.join(out_dir, f"chi_{tag}.csv"), header, rows)
 
-def dump_meta_json(meta: dict, out_dir: str, tag: str):
+def dump_meta_json(meta: dict, out_dir: str = "auto", tag: str = "meta"):
+    out_dir = _resolve_out_dir(out_dir)
     _ensure_dir(out_dir)
     import json as _json
     with open(os.path.join(out_dir, f"meta_{tag}.json"), 'w') as f:
         _json.dump(meta, f, indent=2)
 
-def dump_vqd_convergence_csv(res: dict, out_dir: str, tag: str):
+def dump_vqd_convergence_csv(res: dict, out_dir: str = "auto", tag: str = "conv"):
+    out_dir = _resolve_out_dir(out_dir)
     # conv_{tag}_level{m}.csv  with columns: iter,E,cost,ov_0,...,ov_{m-1}
     _ensure_dir(out_dir)
     for m, hist in enumerate(res.get("hist", [])):
@@ -1992,7 +2011,8 @@ def dump_corr_matrix_csv(M, sites, out_path: str):
 def compute_and_dump_corr_for_L(name, pos, edges, *,
                                 J1=1.0, J2=0.3, reps=2, beta=30.0, maxiter=400,
                                 method='Nelder-Mead', n_restarts=6,
-                                kind: str = 'SdotS', out_dir: str = './exports'):
+                                kind: str = 'SdotS', out_dir: str = 'auto'):
+    out_dir = _resolve_out_dir(out_dir)
     ans = SpinJ1J2SymAnsatz(pos, edges, J1=J1, J2=J2, reps=reps)
     H, _ = build_J1J2_spin_pauli(pos, edges, J1=J1, J2=J2)
     res = vqd_solve_restarts(ans, H, k_levels=1, beta=beta, maxiter=maxiter,
@@ -2020,9 +2040,10 @@ def compute_and_dump_scan(name, pos, edges, *,
                           q_points=((np.pi, np.pi), (np.pi, 0.0), (0.0, np.pi)),
                           J2_mode: str = 'diag',
                           seed_type: str = 'triad',
-                          out_dir: str = './exports',
+                          out_dir: str = 'auto',
                           with_chirality: bool = True,
                           seed: int = None):
+    out_dir = _resolve_out_dir(out_dir)
     if seed is not None:
         set_run_seed(seed)
     chi_tris = find_chiral_triangles(pos, edges, J2_mode=J2_mode) if with_chirality else None
@@ -2051,7 +2072,8 @@ def compute_and_dump_scan(name, pos, edges, *,
 def compute_and_dump_convergence(name, pos, edges, *,
                                  J1=1.0, J2=0.3, reps=2,
                                  beta=30.0, maxiter=400, method='Nelder-Mead', n_restarts=6,
-                                 out_dir: str = './exports'):
+                                 out_dir: str = 'auto'):
+    out_dir = _resolve_out_dir(out_dir)
     ans = SpinJ1J2SymAnsatz(pos, edges, J1=J1, J2=J2, reps=reps)
     H, _ = build_J1J2_spin_pauli(pos, edges, J1=J1, J2=J2)
     res = vqd_solve_restarts(ans, H, k_levels=3, beta=beta, maxiter=maxiter,

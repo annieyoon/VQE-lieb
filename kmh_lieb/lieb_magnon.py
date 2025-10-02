@@ -8,6 +8,8 @@ from qiskit.quantum_info import Statevector, SparsePauliOp, Pauli
 from itertools import combinations
 #%% [A] I/O helpers (CSV/JSON dump & plot-from-file)
 import os, csv
+import numpy as np
+import random
 
 def _ensure_dir(path: str):
     os.makedirs(path, exist_ok=True)
@@ -18,6 +20,49 @@ def _write_csv(path: str, header, rows):
         w = csv.writer(f)
         if header: w.writerow(header)
         w.writerows(rows)
+
+
+# === Additional CSV/IO helpers ===
+def dump_Sq_grid_to_csv(Sq_grid, qxs, qys, out_path):
+    """
+    Save a 2D S(q) grid to CSV with q_x as columns and q_y as rows.
+    """
+    _ensure_dir(os.path.dirname(out_path) or '.')
+    import pandas as _pd
+    df = _pd.DataFrame(Sq_grid, index=qys, columns=qxs)
+    df.to_csv(out_path)
+
+def dump_seed_summary_to_csv(summary: dict, out_path: str):
+    """
+    Write a summary dictionary (key, val) to a simple CSV file.
+    """
+    _ensure_dir(os.path.dirname(out_path) or '.')
+    with open(out_path, 'w', newline='') as f:
+        w = csv.writer(f)
+        w.writerow(['key', 'value'])
+        for k, v in summary.items():
+            w.writerow([k, v])
+
+def dump_ED_ref_to_csv(ed: dict, out_path: str):
+    """
+    Write ED reference results (E0, error, etc.) to CSV, if present.
+    """
+    _ensure_dir(os.path.dirname(out_path) or '.')
+    with open(out_path, 'w', newline='') as f:
+        w = csv.writer(f)
+        for k, v in ed.items():
+            w.writerow([k, v])
+
+
+# --- Seed control utility ---
+def set_run_seed(seed: int):
+    """
+    Set both numpy and random module seeds for reproducibility.
+    Returns the seed value.
+    """
+    np.random.seed(seed)
+    random.seed(seed)
+    return seed
 
 def dump_scan_to_csv(scan, out_dir: str, tag: str = "scan"):
     _ensure_dir(out_dir)
@@ -1976,7 +2021,10 @@ def compute_and_dump_scan(name, pos, edges, *,
                           J2_mode: str = 'diag',
                           seed_type: str = 'triad',
                           out_dir: str = './exports',
-                          with_chirality: bool = True):
+                          with_chirality: bool = True,
+                          seed: int = None):
+    if seed is not None:
+        set_run_seed(seed)
     chi_tris = find_chiral_triangles(pos, edges, J2_mode=J2_mode) if with_chirality else None
     scan, analysis = spin_scan_continuation_cached(
         name, pos, edges,
@@ -1994,7 +2042,8 @@ def compute_and_dump_scan(name, pos, edges, *,
         'J2_mode': J2_mode, 'seed_type': seed_type,
         'pos': {int(k): list(map(float,v)) for k,v in pos.items()},
         'edges': [list(map(int,e)) for e in edges],
-        'chi_triples': [list(map(int,t)) for t in chi_tris] if chi_tris is not None else None
+        'chi_triples': [list(map(int,t)) for t in chi_tris] if chi_tris is not None else None,
+        'seed': seed
     }
     dump_meta_json(meta, out_dir, tag=tag)
     return scan, analysis

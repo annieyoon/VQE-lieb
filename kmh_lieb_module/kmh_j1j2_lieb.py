@@ -6,6 +6,8 @@ from qiskit import QuantumCircuit
 from qiskit.quantum_info import Statevector, SparsePauliOp, Pauli
 from tqdm import tqdm
 from itertools import combinations
+from concurrent.futures import ThreadPoolExecutor
+import threading
 
 # === # 
 
@@ -722,6 +724,49 @@ def overlaps_squared(sv: Statevector, prev_states: List[Statevector]) -> List[fl
         vals.append(float(np.abs(amp)**2))
     return vals
 
+
+# ---------- 2-pair weighted initial seed --------------
+def build_pair_seed_circuit(pos, pairs=None, base='neel', phi=np.pi/2):
+    """
+    Construct a spin-only seed circuit on 1 qubit/site using simple Heisenberg pair entanglers.
+    """
+    n_sites = len(pos)
+    qc = QuantumCircuit(n_sites, name="pair_seed")
+
+    if base == 'neel':
+        if len(pos) == 8:  # L=1 case
+            # explicit checkerboard pattern for Lieb L=1
+            down_sites = [1, 3, 4, 6]   # indices you want as ↓
+            for q in down_sites:
+                qc.x(q)
+        else:
+            # fallback: old pattern for general lattices
+            for q in sorted(pos.keys())[::2]:
+                qc.x(q)
+
+
+    # default pair grouping for L=1
+    if pairs is None:
+        pairs = [(0,1), (2,4), (3,5), (6,7)]
+
+    # site index mapping
+    sites_sorted = sorted(pos.keys())
+    site_index = {s: k for k, s in enumerate(sites_sorted)}
+
+    def apply_pair(i_site, j_site, angle):
+        a = site_index[i_site]
+        b = site_index[j_site]
+        for ax in 'XYZ':
+            lbl = _pauli_label_twoq(n_sites, a, b, ax)
+            evolve_pauli_string(qc, lbl, angle/4.0)
+
+    # apply to each pair
+    for (i, j) in pairs:
+        apply_pair(i, j, phi)
+
+    return qc
+
+
 # ---- Spin-1/2 operators on 1 qubit/site (Heisenberg space) ----
 # ---------- 2-pair weighted initial seed --------------
 def build_pair_seed_circuit(pos, pairs=None, base='neel', phi=np.pi/2):
@@ -902,12 +947,14 @@ def get_seed_circuit(ansatz):
             leftover_mode='Ry', eps=0.2, base='neel'
         )
     '''
+
     if getattr(ansatz, 'spin_only_flag', False):
         seed = build_pair_seed_circuit(
             ansatz.pos,
             base='neel',
             phi=np.pi/2
         )
+
     elif getattr(ansatz, 'fermion_only_flag', False):
         seed = fermion_half_filling_seed_circuit(ansatz.pos, pattern='alt')
     else:
@@ -995,15 +1042,21 @@ def vqd_solve_restarts(ansatz,
                        maxiter: int = 400,
                        method: str = "Nelder-Mead",
                        n_restarts: int = 8,
-                       verbose: bool = True):
+                       verbose: bool = True,
+                       use_multithreading: bool = False):
     prepared = prep_expval(H)
     """
     VQD with multi-start per level + monotonicity enforcement.
+
+    Args:
+        use_multithreading: If True, run restart optimizations in parallel using ThreadPoolExecutor.
+                          Default False for backwards compatibility.
 
     Changes vs previous version:
       - Use a local penalty beta_current (start at beta and escalate on demand)
       - Enforce non-decreasing energy levels by increasing beta when E_m < E_{m-1}
       - Final post-sort of (energies, states, params, hist) to guarantee E0 ≤ E1 ≤ E2
+      - Added multithreading support for restart optimizations
 
     Note: This keeps deflation anchors (prev_states) per iteration; post-sort only
     reorders the returned arrays for convenience of downstream use.
@@ -1030,13 +1083,34 @@ def vqd_solve_restarts(ansatz,
         E_opt  = expval_from_prepared(sv_opt, prepared)
         return E_opt, sv_opt, theta_opt, hist
 
+    def run_trials_parallel(beta_current, n_trials):
+        """Helper function to run optimization trials in parallel or serial"""
+        if use_multithreading:
+            with ThreadPoolExecutor(max_workers=min(n_trials, 8)) as executor:
+                # Submit all optimization tasks
+                futures = []
+                for _ in range(n_trials):
+                    x0 = np.random.uniform(-0.25, 0.25, size=params_per)
+                    future = executor.submit(one_opt, x0, beta_current)
+                    futures.append(future)
+                
+                # Collect results
+                trials = []
+                for future in futures:
+                    trials.append(future.result())
+        else:
+            # Serial execution (original behavior)
+            trials = []
+            for _ in range(n_trials):
+                x0 = np.random.uniform(-0.25, 0.25, size=params_per)
+                trials.append(one_opt(x0, beta_current))
+        
+        return trials
+
     for m in range(k_levels):
         # initial trials with base beta
         beta_current = float(beta)
-        trials = []
-        for _ in range(n_restarts):
-            x0 = np.random.uniform(-0.25, 0.25, size=params_per)
-            trials.append(one_opt(x0, beta_current))
+        trials = run_trials_parallel(beta_current, n_restarts)
         trials.sort(key=lambda t: t[0])
         E_opt, sv_opt, theta_opt, hist = trials[0]
 
@@ -1045,10 +1119,7 @@ def vqd_solve_restarts(ansatz,
         tol = 1e-8
         while m > 0 and E_opt < results["energies"][-1] - tol and attempts < 3:
             beta_current *= 2.0
-            trials = []
-            for _ in range(n_restarts):
-                x0 = np.random.uniform(-0.25, 0.25, size=params_per)
-                trials.append(one_opt(x0, beta_current))
+            trials = run_trials_parallel(beta_current, n_restarts)
             trials.sort(key=lambda t: t[0])
             E_opt, sv_opt, theta_opt, hist = trials[0]
             attempts += 1
@@ -1079,7 +1150,7 @@ def vqd_auto(ansatz, H, k_levels=3, *,
                             dict(beta=30.0, maxiter=500, method="Nelder-Mead")),
              fermion_defaults=(dict(beta=8.0,  maxiter=300, method="Nelder-Mead", n_restarts=8),
                                dict(beta=8.0,  maxiter=300, method="Nelder-Mead")),
-             use_restarts=True, verbose=True):
+             use_restarts=True, verbose=True, use_multithreading=False):
     """
     편의 래퍼:
       - spin-only ansatz  → spin_defaults (restarts / single-start 설정)
@@ -1094,8 +1165,11 @@ def vqd_auto(ansatz, H, k_levels=3, *,
     if use_restarts:
         print("=== VQD with restarts ===")
         print(f"n_restarts = {(spin_defaults[0] if is_spin else fermion_defaults[0])['n_restarts']}")
+        if use_multithreading:
+            print("Multithreading enabled for restart optimization")
         kwargs = (spin_defaults[0] if is_spin else fermion_defaults[0])
-        return vqd_solve_restarts(ansatz, H, k_levels=k_levels, verbose=verbose, **kwargs)
+        return vqd_solve_restarts(ansatz, H, k_levels=k_levels, verbose=verbose, 
+                                use_multithreading=use_multithreading, **kwargs)
     else:
         print("=== VQD single start ===")
         kwargs = (spin_defaults[1] if is_spin else fermion_defaults[1])

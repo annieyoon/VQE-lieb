@@ -115,7 +115,7 @@ def plot_correlation_heatmap(matrix, labels, edges, title="Correlation Heatmap",
     mark_edges=True → NN / NNN 위치에 심볼 표기
     """
     fig, ax = plt.subplots(figsize=(6,5))
-    cax = ax.matshow(matrix, cmap="RdBu_r", vmin=-0.75, vmax=0.25)
+    cax = ax.matshow(matrix, cmap="RdBu_r", vmin=-1, vmax=1)
     fig.colorbar(cax)
 
     n = len(labels)

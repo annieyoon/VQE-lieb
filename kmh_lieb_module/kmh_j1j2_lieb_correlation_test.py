@@ -1,12 +1,12 @@
 from kmh_j1j2_lieb_correlation import *
 
-spin_defaults=(dict(beta=30.0, maxiter=500, method="COBYLA", n_restarts=10),
+spin_defaults=(dict(beta=30.0, maxiter=500, method="COBYLA", n_restarts=6),
                             dict(beta=30.0, maxiter=500, method="COBYLA"))
 
 
 def sweep_J2_and_save(pos, edges, J1=1.0, J2_values=None, reps=2, save_dir="figures"):
     if J2_values is None:
-        J2_values = np.linspace(0, 0.5, 10)
+        J2_values = np.linspace(0, 0.4, 5)
 
     for idx, J2 in enumerate(J2_values):
         print(f"\n=== J2 Sweep {idx+1}/{len(J2_values)}: J2={J2:.3f} ===")
@@ -25,5 +25,5 @@ def sweep_J2_and_save(pos, edges, J1=1.0, J2_values=None, reps=2, save_dir="figu
                          mark_edges=True)
         print(f"Saved: {fname}")
 
-sweep_J2_and_save(pos1, E1, J1=1.0, J2_values=np.linspace(0,0.5,10),
+sweep_J2_and_save(pos1, E1, J1=1.0, J2_values=np.linspace(0,0.4,5),
                   reps=2, save_dir="figures")

@@ -723,6 +723,41 @@ def overlaps_squared(sv: Statevector, prev_states: List[Statevector]) -> List[fl
     return vals
 
 # ---- Spin-1/2 operators on 1 qubit/site (Heisenberg space) ----
+# ---------- 2-pair weighted initial seed --------------
+def build_pair_seed_circuit(pos, pairs=None, base='neel', phi=np.pi/2):
+    """
+    Construct a spin-only seed circuit on 1 qubit/site using simple Heisenberg pair entanglers.
+    """
+    n_sites = len(pos)
+    qc = QuantumCircuit(n_sites, name="pair_seed")
+
+    # prepare base (like Néel state)
+    if base == 'neel':
+        for q in sorted(pos.keys())[::2]:
+            qc.x(q)
+
+    # default pair grouping for L=1
+    if pairs is None:
+        pairs = [(0,1), (2,4), (3,5), (6,7)]
+
+    # site index mapping
+    sites_sorted = sorted(pos.keys())
+    site_index = {s: k for k, s in enumerate(sites_sorted)}
+
+    def apply_pair(i_site, j_site, angle):
+        a = site_index[i_site]
+        b = site_index[j_site]
+        for ax in 'XYZ':
+            lbl = _pauli_label_twoq(n_sites, a, b, ax)
+            evolve_pauli_string(qc, lbl, angle/4.0)
+
+    # apply to each pair
+    for (i, j) in pairs:
+        apply_pair(i, j, phi)
+
+    return qc
+
+
 # ---------- Triad-weighted initial seed (replaces previous seed logic) ----------
 def triads_tilingA_centered(pos):
     """
@@ -859,11 +894,19 @@ def get_seed_circuit(ansatz):
     if key in _SEED_CACHE:
         return _SEED_CACHE[key]
 
+    '''
     if getattr(ansatz, 'spin_only_flag', False):
         seed = build_tri_seed_circuit_tbweighted(
             ansatz.pos, getattr(ansatz, 'edges', []),
             Delta=1.0, phi_total=np.pi/2, pick='ground',
             leftover_mode='Ry', eps=0.2, base='neel'
+        )
+    '''
+    if getattr(ansatz, 'spin_only_flag', False):
+        seed = build_pair_seed_circuit(
+            ansatz.pos,
+            base='neel',
+            phi=np.pi/2
         )
     elif getattr(ansatz, 'fermion_only_flag', False):
         seed = fermion_half_filling_seed_circuit(ansatz.pos, pattern='alt')

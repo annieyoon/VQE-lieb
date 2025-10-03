@@ -1,17 +1,17 @@
 import numpy as np
 
-w = 0.025
-d = 0.119
+w = 0.037 #0.025
+d = 0.123 #0.119
 L = 0.1
-M = 0.0219
-D = 0.001
+M = 0.022
+D = 0.0015 #0.001
 r = 7.5e-4
-NHC = 128
+NHC = 280 #128
 R = (0.12 + 0.135) / 2
-iHC = 2.00
+iHC = 1 #2.00
 mu0 = 4e-7 * np.pi
 g = 9.81
-N = 1
+N = 6 #1
 
 
 answer = (
@@ -20,3 +20,4 @@ answer = (
 
 
 print(answer * 1e3, "mm/A")
+print(answer, "m/A")

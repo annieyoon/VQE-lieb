@@ -27,6 +27,7 @@ H = J1 Σ_⟨i,j⟩ S_i · S_j + J2 Σ_⟨⟨i,k⟩⟩ S_i · S_k
 The model exhibits competing magnetic orders:
 - **Néel order** (dominant at small J2): Antiferromagnetic with wavevector q = (π, π)
 - **Stripe order** (dominant at large J2): Antiferromagnetic stripes with q = (π, 0) or (0, π)
+- **(chiral)Spin liquid** (candidate phase when the competition between each orders is strong): the spin is not fixed, but it flows like a liquid
 
 ### Lieb Lattice Geometry
 

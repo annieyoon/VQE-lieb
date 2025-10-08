@@ -3,9 +3,9 @@
 
 ## Overview
 
-Everytime you make any changes, please read this file.
+Everytime you make any changes, please read this file. And do not make any new .md and .py file. If you want to make summary, visualize it through the chat. 
 
-This Jupyter notebook (`lieb_magnon.ipynb`) implements a **Variational Quantum Deflation (VQD)** approach to study **spin-1/2 Heisenberg magnets on the Lieb lattice** with competing nearest-neighbor (J1) and next-nearest-neighbor (J2) interactions. The primary scientific goal is to investigate quantum phase transitions and magnetic ordering patterns (Néel vs. stripe phases) as the J2/J1 ratio varies.
+This Jupyter notebook (`lieb_magnon.ipynb`) implements a **Variational Quantum Deflation (VQD)** approach to study **exotic phase such as spin liquid or chiral spin liquid  on the Lieb lattice with competing nearest-neighbor (J1) and next-nearest-neighbor (J2) interactions.** The primary scientific goal is to investigate quantum phase transitions and magnetic ordering patterns (Néel vs. stripe phases) as the J2/J1 ratio varies.
 
 ## Physical Model
 

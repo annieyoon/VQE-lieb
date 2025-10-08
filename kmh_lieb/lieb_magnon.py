@@ -738,8 +738,12 @@ def build_tri_seed_circuit_tbweighted(
 
     # prepare S^z sector
     if base == 'neel':
-        for q in sorted(pos.keys())[::2]:
-            qc.x(q)
+        # Use (x+y) % 2 parity to create proper antiferromagnetic Néel state
+        # This respects the bipartite structure of the Lieb lattice
+        for site in pos.keys():
+            x, y = pos[site]
+            if (x + y) % 2 == 1:  # Apply X to odd parity sites
+                qc.x(site)
     elif base == 'none':
         pass
     else:
@@ -789,8 +793,11 @@ def build_dimer_seed_circuit(pos, matching='horizontal_first', base='neel', phi=
 
     # Base Neel state
     if base == 'neel':
-        for q in sorted(pos.keys())[::2]:
-            qc.x(q)
+        # Use (x+y) % 2 parity to create proper antiferromagnetic Néel state
+        for site in pos.keys():
+            x, y = pos[site]
+            if (x + y) % 2 == 1:
+                qc.x(site)
 
     # Simple matching heuristic: pair adjacent sites along x first
     sites_sorted = sorted(pos.keys())
@@ -829,8 +836,11 @@ def build_hybrid_seed_circuit(pos, edges,
     qc = QuantumCircuit(n_sites, name="hybrid_seed")
 
     if base == 'neel':
-        for q in sorted(pos.keys())[::2]:
-            qc.x(q)
+        # Use (x+y) % 2 parity to create proper antiferromagnetic Néel state
+        for site in pos.keys():
+            x, y = pos[site]
+            if (x + y) % 2 == 1:
+                qc.x(site)
 
     # triad entanglers
     _, v = triad_tb_eigvec(Delta=Delta,pick=pick)

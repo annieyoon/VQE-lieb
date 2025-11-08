@@ -8,8 +8,12 @@ from tqdm import tqdm
 from itertools import combinations
 from concurrent.futures import ThreadPoolExecutor
 import threading
+import networkx as nx
 
-# === # 
+
+#####################################################
+# Define Lieb lattice geometries: positions + edges #
+#####################################################
 
 def _sort_edge(a,b): 
     return (a,b) if a<b else (b,a)
@@ -113,8 +117,7 @@ def lieb_L4():
     edges = sorted({_sort_edge(*e) for e in edges})
     return pos, edges
 
-# === #
-
+# Plotting function
 def plot_lieb(pos, edges, ax=None, title=None):
     if ax is None:
         fig, ax = plt.subplots(figsize=(5,5))
@@ -135,26 +138,14 @@ def plot_lieb(pos, edges, ax=None, title=None):
         ax.set_title(title)
     return ax
 
-pos1, E1 = lieb_L1()
-pos2, E2 = lieb_L2()
-pos4, E4 = lieb_L4()
-
-
-fig, axs = plt.subplots(1,3, figsize=(12,4))
-plot_lieb(pos1, E1, ax=axs[0], title="L=1")
-plot_lieb(pos2, E2, ax=axs[1], title="L=2")
-plot_lieb(pos4, E4, ax=axs[2], title="L=4")
-plt.tight_layout()
-plt.show()
-
-# === #
-
-# ========= Hamiltonian builders for Lieb clusters (KMH + optional J1-J2) =========
-# Requires: the pos, edges from your lieb_L1/L2/L4 functions.
-# JW ordering: mode index = 2*site + spin (spin=0:↑, 1:↓)
+def build_graph_from_pos_edges(pos, edges):
+    """좌표/에지로 네트워크x 그래프를 구성"""
+    G = nx.Graph()
+    for v in pos: G.add_node(v)                                                 # 노드 추가
+    G.add_edges_from(edges)                                                     # 에지 추가
+    return G
 
 # ---------- small graph helpers ----------
-
 def build_adj(edges):
     from collections import defaultdict
     G = defaultdict(set)
@@ -167,177 +158,36 @@ def find_NNN_pairs(edges):
     Return dict nnn_paths[(i,j)] = set(common_neighbors k forming i-k-j with (i,j) not in NN)
     and list of NNN unordered pairs.
     """
-    G = build_adj(edges)
-    NN = { _sort_edge(u,v) for u,v in edges }
-    nnn_paths = {}
-    for i in G:
-        for k in G[i]:
-            for j in G[k]:
-                if j == i: 
-                    continue
-                ij = _sort_edge(i,j)
-                if ij in NN:       # skip direct NN
-                    continue
-                if ij not in nnn_paths:
-                    nnn_paths[ij] = set()
-                nnn_paths[ij].add(k)
-    NNN = sorted(nnn_paths.keys())
-    return NNN, nnn_paths
 
-def intrinsic_soc_nu(pos, i, j, commons):
-    """
-    Kane–Mele intrinsic SOC sign ν_{ij} from geometry:
-    For each path i -> k -> j, take sign of z-component of (r_k - r_i) x (r_j - r_k),
-    sum signs and take overall sign.
-    Returns +1, -1 (0 -> treat as 0; usually won't happen on proper Lieb geometry).
-    """
-    def sgn(x):
-        return 1 if x>0 else (-1 if x<0 else 0)
-    total = 0
-    xi, yi = pos[i]
-    xj, yj = pos[j]
-    for k in commons:
-        xk, yk = pos[k]
-        v1 = (xk - xi, yk - yi)
-        v2 = (xj - xk, yj - yk)
-        cz = v1[0]*v2[1] - v1[1]*v2[0]     # 2D cross-product z-component
-        total += sgn(cz)
-    return 1 if total>0 else (-1 if total<0 else 0)
+    nnn_edges = []
 
-# ---------- Pauli string utilities (Qiskit uses little-endian labels) ----------
-def _label_nqubits(n): return ['I']*n
-def _to_label(s): return ''.join(s)
+    if len(edges) >= 8: #L1
+        nnn_edges += [(1,3), (1,4), (3,6), (4,6)]
+    if len(edges) >= 14: #L2
+        nnn_edges += [(1,5), (1,6), (3,6), (3,7), (5,9), (6,9), (6,11), (7,11)]
+    if len(edges) >= 20: #L4
+        nnn_edges += [
+            (9,13), (9,14), (11,14), (11,15),
+            (13,17), (14,17), (14,19), (15,19)
+        ]
+    nnn_paths = {} # This should be deleted later
 
-def jw_mode(site, spin):      # spin: 0(up), 1(down)
-    return 2*site + spin
+    return nnn_edges, nnn_paths
 
-def jw_parity_indices(p, q):
-    """Z string on modes strictly between min(p,q) and max(p,q) in JW ordering."""
-    a, b = (p,q) if p<q else (q,p)
-    return list(range(a+1, b))
+################# End of Lieb geometry ####################
 
-def add_term(terms, label, coeff):
-    terms.append((label, complex(coeff)))
 
-def jw_number_op(nq, p, coeff):
-    # n_p = (I - Z_p)/2
-    s = _label_nqubits(nq); s[nq-1-p] = 'Z'
-    add_term(nq_terms:=[], _to_label(s), -coeff/2)   # - (coeff/2) Z
-    # constant shift (+coeff/2) * I
-    add_term(nq_terms, 'I'*nq, coeff/2)
-    return nq_terms
+pos1, E1 = lieb_L1()
+pos2, E2 = lieb_L2()
+pos4, E4 = lieb_L4()
 
-def jw_density_density_same_site(nq, p_up, p_dn, U):
-    # U * n_up n_dn = U/4 * (I - Z_up - Z_dn + Z_up Z_dn)
-    terms=[]
-    add_term(terms, 'I'*nq,  U/4)
-    s = _label_nqubits(nq); s[nq-1-p_up]='Z'
-    add_term(terms, _to_label(s), -U/4)
-    s = _label_nqubits(nq); s[nq-1-p_dn]='Z'
-    add_term(terms, _to_label(s), -U/4)
-    s = _label_nqubits(nq); s[nq-1-p_up]='Z'; s[nq-1-p_dn]='Z'
-    add_term(terms, _to_label(s),  U/4)
-    return terms
 
-def jw_hopping_real(nq, p, q, t):
-    """
-    Real symmetric hopping:  -t (c†_p c_q + c†_q c_p)
-      ->  -t/2 * ( X_p Z...Z X_q + Y_p Z...Z Y_q )
-    """
-    zidx = jw_parity_indices(p,q)
-    terms=[]
-    s = _label_nqubits(nq)
-    s[nq-1-p]='X'; s[nq-1-q]='X'
-    for z in zidx: s[nq-1-z]='Z'
-    add_term(terms, _to_label(s), -t/2)
-    # YY
-    s = _label_nqubits(nq)
-    s[nq-1-p]='Y'; s[nq-1-q]='Y'
-    for z in zidx: s[nq-1-z]='Z'
-    add_term(terms, _to_label(s), -t/2)
-    return terms
-
-def jw_hopping_imag(nq, p, q, alpha):
-    """
-    Imaginary antisymmetric:  alpha * i (c†_p c_q - c†_q c_p)
-      ->  alpha/2 * ( X_p Z...Z Y_q - Y_p Z...Z X_q )
-    (alpha is real; overall operator is Hermitian)
-    """
-    zidx = jw_parity_indices(p,q)
-    terms=[]
-    # X_p ... Y_q
-    s = _label_nqubits(nq)
-    s[nq-1-p]='X'; s[nq-1-q]='Y'
-    for z in zidx: s[nq-1-z]='Z'
-    add_term(terms, _to_label(s),  alpha/2)
-    # - Y_p ... X_q
-    s = _label_nqubits(nq)
-    s[nq-1-p]='Y'; s[nq-1-q]='X'
-    for z in zidx: s[nq-1-z]='Z'
-    add_term(terms, _to_label(s), -alpha/2)
-    return terms
-
-# ---------- KMH (TB + SOC + Hubbard U) : to SparsePauliOp ----------
-def build_KMH_pauli(pos, edges, t=1.0, tp=0.0, lambda_SO=0.0, U=0.0):
-    """
-    Returns SparsePauliOp for Kane–Mele–Hubbard on the given Lieb cluster.
-    - spinful fermions: 2 qubits per site (↑,↓); JW ordering: p=2*i + s
-    - TB: -t on NN; -t' on NNN
-    - SOC (intrinsic): i λ_SO ν_{ij} s_z on NNN → spin-dependent imaginary hopping
-    - Hubbard: U ∑_i n_{i↑} n_{i↓}
-    """
-    sites = sorted(pos.keys())
-    n_sites = len(sites)
-    n_qubits = 2*n_sites
-    site_index = {i: idx for idx, i in enumerate(sites)}   # compact 0..N-1 if needed
-
-    # Build NN/NNN and SOC ν_ij
-    NN = sorted({_sort_edge(u,v) for u,v in edges})
-    NNN, nnn_paths = find_NNN_pairs(edges)
-    nu = {}
-    for (i,j) in NNN:
-        nu[(i,j)] = intrinsic_soc_nu(pos, i, j, nnn_paths[(i,j)])
-
-    pauli_terms = []
-
-    # (1) NN hopping: -t ∑_{<i,j>,σ} (c^†_{iσ} c_{jσ} + h.c.)
-    for (i,j) in NN:
-        for s in (0,1):   # spin up/down
-            p = jw_mode(site_index[i], s)
-            q = jw_mode(site_index[j], s)
-            pauli_terms += jw_hopping_real(n_qubits, p, q, t)
-
-    # (2) NNN hopping (real): -t' ∑_{<<i,j>>,σ} (c^†_{iσ} c_{jσ} + h.c.)
-    if abs(tp) > 0:
-        for (i,j) in NNN:
-            for s in (0,1):
-                p = jw_mode(site_index[i], s)
-                q = jw_mode(site_index[j], s)
-                pauli_terms += jw_hopping_real(n_qubits, p, q, tp)
-
-    # (3) Intrinsic SOC: i λ_SO ν_{ij} s_z ∑_{<<i,j>>}
-    # For spin σ=+1(↑), -1(↓): alpha = λ_SO * σ * ν_{ij}
-    if abs(lambda_SO) > 0:
-        for (i,j) in NNN:
-            vij = nu.get((i,j), 0)
-            if vij == 0:
-                continue
-            for s, sigma in ((0, +1), (1, -1)):
-                p = jw_mode(site_index[i], s)
-                q = jw_mode(site_index[j], s)
-                alpha = lambda_SO * sigma * vij
-                pauli_terms += jw_hopping_imag(n_qubits, p, q, alpha)
-
-    # (4) Hubbard U: U ∑_i n_{i↑} n_{i↓}
-    if abs(U) > 0:
-        for i in sites:
-            iu = jw_mode(site_index[i], 0)
-            idn= jw_mode(site_index[i], 1)
-            pauli_terms += jw_density_density_same_site(n_qubits, iu, idn, U)
-
-    # Pack to SparsePauliOp
-    H = SparsePauliOp.from_list(pauli_terms).simplify()
-    return H, {"n_qubits": n_qubits, "site_index": site_index, "NN": NN, "NNN": NNN, "nu": nu}
+fig, axs = plt.subplots(1,3, figsize=(12,4))
+plot_lieb(pos1, E1, ax=axs[0], title="L=1")
+plot_lieb(pos2, E2, ax=axs[1], title="L=2")
+plot_lieb(pos4, E4, ax=axs[2], title="L=4")
+plt.tight_layout()
+plt.show()
 
 # ---------- Optional: pure-spin Heisenberg J1-J2 on spins (1 qubit per site) ----------
 def build_J1J2_spin_pauli(pos, edges, J1=1.0, J2=0.0):
@@ -373,90 +223,6 @@ def build_J1J2_spin_pauli(pos, edges, J1=1.0, J2=0.0):
 
     H = SparsePauliOp.from_list(terms).simplify()
     return H, {"n_qubits": n, "NN": NN, "NNN": J2_pairs}
-
-# === # 
-
-# ================== VQD Ansatz Builder: KMH + J1J2 hybrid (JW mapping) ==================
-# Works with your lieb_L1/L2/L4 (pos, edges). No exotic imports used.
-
-# ---------- (2) Grouped Pauli-term builders (split by physics group) ----------
-def build_KMH_groups(pos, edges, t=1.0, tp=0.0, lambda_SO=0.0, U=0.0):
-    """
-    Return dict of groups -> list[(label, coeff)], plus meta:
-      groups: 'TB_NN', 'TB_NNN', 'SOC', 'Hubbard'
-    """
-    sites = sorted(pos.keys())
-    n_sites = len(sites)
-    n_qubits = 2*n_sites
-    site_idx = {i: idx for idx,i in enumerate(sites)}
-
-    NN = sorted({_sort_edge(u,v) for u,v in edges})
-    NNN, nnn_paths = find_NNN_pairs(edges)
-
-    groups = {'TB_NN':[], 'TB_NNN':[], 'SOC':[], 'Hubbard':[]}
-
-    # NN hopping
-    if abs(t)>0:
-        for (i,j) in NN:
-            for s in (0,1):
-                p = jw_mode(site_idx[i], s)
-                q = jw_mode(site_idx[j], s)
-                groups['TB_NN'] += jw_hopping_real(n_qubits, p, q, t)
-
-    # NNN hopping
-    if abs(tp)>0:
-        for (i,j) in NNN:
-            for s in (0,1):
-                p = jw_mode(site_idx[i], s)
-                q = jw_mode(site_idx[j], s)
-                groups['TB_NNN'] += jw_hopping_real(n_qubits, p, q, tp)
-
-    # intrinsic SOC
-    if abs(lambda_SO)>0:
-        for (i,j) in NNN:
-            vij = intrinsic_soc_nu(pos, i, j, nnn_paths[(i,j)])
-            if vij == 0: 
-                continue
-            for s, sigma in ((0,+1),(1,-1)):
-                p = jw_mode(site_idx[i], s)
-                q = jw_mode(site_idx[j], s)
-                alpha = lambda_SO * sigma * vij
-                groups['SOC'] += jw_hopping_imag(n_qubits, p, q, alpha)
-
-    # Hubbard
-    if abs(U)>0:
-        for i in sites:
-            iu = jw_mode(site_idx[i], 0)
-            idn= jw_mode(site_idx[i], 1)
-            groups['Hubbard'] += jw_density_density_same_site(n_qubits, iu, idn, U)
-
-    meta = {"n_qubits": n_qubits, "site_index": site_idx, "NN": NN, "NNN": NNN}
-    return groups, meta
-
-def build_J1J2_groups(pos, edges, J1=0.0, J2=0.0):
-    sites = sorted(pos.keys()); n = len(sites)
-    site_idx = {i: idx for idx,i in enumerate(sites)}
-    NN = sorted({_sort_edge(u,v) for u,v in edges})
-    J1_h, J1_v, J2_dA, J2_dB = split_J_channels(pos, edges)
-    J2_pairs = sorted(set(J2_dA) | set(J2_dB))
-
-    def twoq_axis(i_site, j_site, ax):
-        s = ['I']*n
-        a = site_idx[i_site]; b = site_idx[j_site]
-        s[n-1-a]=ax; s[n-1-b]=ax
-        return ''.join(s)
-
-    groups={'J1':[], 'J2':[]}
-    if abs(J1)>0:
-        for (a,b) in NN:
-            for ax in 'XYZ':
-                groups['J1'].append((twoq_axis(a,b,ax), J1/4))
-    if abs(J2)>0:
-        for (a,b) in J2_pairs:  # 대각 NNN만
-            for ax in 'XYZ':
-                groups['J2'].append((twoq_axis(a,b,ax), J2/4))
-    meta={"n_qubits": n, "site_index": site_idx, "NN": NN, "NNN": J2_pairs}
-    return groups, meta
 
 # ---------- (3) Compile exp(-i * angle * Pauli_string) to a circuit ----------
 def evolve_pauli_string(qc: QuantumCircuit, label: str, angle: float):
@@ -602,70 +368,6 @@ class SpinJ1J2SymAnsatz:
     @property
     def fermion_only_flag(self): return False
 
-# ---------- (4) Hybrid Ansatz builder ----------
-class HybridVQDAnsatz:
-    """
-    One round (layer order):
-      [TB_NN(theta_t)] → [TB_NNN(theta_tp)] → [SOC(theta_so)] → [Hubbard(theta_u)]
-      → [J1(theta_j1)] → [J2(theta_j2)]
-    Repeated 'reps' times. Any group with empty term-list is skipped.
-    Parameter vector order per round: [theta_t, theta_tp, theta_so, theta_u, theta_j1, theta_j2]
-    Total params = reps * (#nonempty groups)
-    """
-    def __init__(self, pos, edges, 
-                 t=1.0, tp=0.0, lambda_SO=0.0, U=0.0,
-                 J1=0.0, J2=0.0,
-                 reps=1,
-                 fermion_only=False, spin_only=False):
-        self.pos, self.edges = pos, edges
-        self.reps = int(reps)
-
-        # Build group term lists
-        self.kmh_groups, self.kmh_meta = build_KMH_groups(pos, edges, t, tp, lambda_SO, U) if not spin_only else ({k:[] for k in ['TB_NN','TB_NNN','SOC','Hubbard']}, {"n_qubits":0})
-        self.j_groups,   self.j_meta   = build_J1J2_groups(pos, edges, J1, J2) if not fermion_only else ({k:[] for k in ['J1','J2']}, {"n_qubits":0})
-
-        # Decide total qubits (fermion part dominates if present)
-        self.n_qubits = self.kmh_meta["n_qubits"] if self.kmh_meta["n_qubits"]>0 else self.j_meta["n_qubits"]
-        if self.kmh_meta["n_qubits"]>0 and self.j_meta["n_qubits"]>0:
-            # NOTE: 여기서는 "전자부와 스핀부를 하나의 힐베르트 공간"으로 직접 붙이지 않는다.
-            # 실제 혼합 모델을 한 회로에서 구현하려면 동일 힐베르트 공간 설계가 필요.
-            # 본 ansatz는 "VQD용 trial state"로서 KMH 또는 J1J2를 선택·혼합해 사용할 수 있게 해둔 것.
-            pass
-
-        # Determine active group order and per-round param order
-        order = []
-        for key in ['TB_NN','TB_NNN','SOC','Hubbard','J1','J2']:
-            if (key in self.kmh_groups and len(self.kmh_groups[key])>0) or (key in self.j_groups and len(self.j_groups[key])>0):
-                order.append(key)
-        self.group_order = order
-        self.params_per_round = len(order)
-
-        # Flags for ansatz type (for seed logic)
-        self.spin_only_flag = bool(spin_only and not fermion_only)
-        self.fermion_only_flag = bool(fermion_only and not spin_only)
-
-
-    def num_parameters(self):
-        return self.reps * self.params_per_round
-
-    def build(self, thetas):
-        """
-        Build ansatz circuit for a given numpy array 'thetas' of length num_parameters().
-        """
-        if len(thetas)!= self.num_parameters():
-            raise ValueError(f"theta length {len(thetas)} != expected {self.num_parameters()}")
-        qc = QuantumCircuit(self.n_qubits, name="HybridVQD")
-        idx = 0
-        for _ in range(self.reps):
-            for key in self.group_order:
-                theta = float(thetas[idx]); idx += 1
-                if key in self.kmh_groups and len(self.kmh_groups[key])>0:
-                    evolve_group_trotter(qc, self.kmh_groups[key], theta)
-                elif key in self.j_groups and len(self.j_groups[key])>0:
-                    evolve_group_trotter(qc, self.j_groups[key], theta)
-        return qc
-    
-# === #
 
 # --- 추가: 에너지 기대값 전처리/평가 유틸 ---
 def prep_expval(H: SparsePauliOp):
@@ -682,7 +384,7 @@ def expval_from_prepared(state: Statevector, prepared):
         val += c * state.expectation_value(P)
     return float(np.real(val))
 
-# === #
+
 
 # ---- Expectation value of SparsePauliOp on a statevector ----
 def expectation_sparse(state: Statevector, H: SparsePauliOp) -> float:
@@ -696,34 +398,17 @@ def expectation_sparse(state: Statevector, H: SparsePauliOp) -> float:
         val += c * state.expectation_value(Pauli(lbl))
     return float(np.real(val))
 
-def fermion_half_filling_seed_circuit(pos, pattern='alt'):
-    """
-    JW ordering과 일관되게 half-filling(|N_sites electrons|) 제품상태를 만든다.
-    pattern='alt': 사이트 인덱스 짝/홀에 따라 ↑/↓를 번갈아 채워 Sz≈0 유지.
-    """
-    sites = sorted(pos.keys())
-    n_sites = len(sites)
-    n_qubits = 2 * n_sites
-    site_index = {i: idx for idx, i in enumerate(sites)}
-    qc = QuantumCircuit(n_qubits, name="half_filling_seed")
-
-    # JW 모드 인덱스: p = 2*site_idx + spin (spin=0: up, 1: down)
-    for k, i in enumerate(sites):
-        s = k % 2          # 0,1,0,1,... 로 번갈아 스핀 채움 → Sz ≈ 0
-        p = 2*site_index[i] + s
-        q = n_qubits - 1 - p   # little-endian 라벨 ↔ 큐빗 인덱스 변환
-        qc.x(q)                # 해당 모드 점유(|1>)로 설정
-    return qc
-
 # ---- Overlap with previously found eigenstates (for VQD deflation) ----
 def overlaps_squared(sv: Statevector, prev_states: List[Statevector]) -> List[float]:
+    """
+    Compute |<phi_r|psi>|^2 for each previous state phi_r in prev_states.
+    """
     vals = []
     psi = sv.data
     for phi in prev_states:
         amp = np.vdot(phi.data, psi)   # <phi|psi>
         vals.append(float(np.abs(amp)**2))
     return vals
-
 
 # ---------- 2-pair weighted initial seed --------------
 def build_pair_seed_circuit(pos, pairs=None, base='neel', phi=np.pi/2):
@@ -803,101 +488,91 @@ def build_pair_seed_circuit(pos, pairs=None, base='neel', phi=np.pi/2):
     return qc
 
 
-# ---------- Triad-weighted initial seed (replaces previous seed logic) ----------
-def triads_tilingA_centered(pos):
-    """
-    Return non-overlapping triads as (leg1, center, leg2) for L=1,2,4 layouts.
-    Tiling A (no shared sites). Leftover sites are returned separately.
-    """
-    n = len(pos)
-    if n == 8:     # L=1
-        triads = [(1,0,3), (6,7,4)]   # centers: 0,7
-    elif n == 13:  # L=2
-        triads = [(1,0,5), (10,9,6), (3,4,7)]  # centers: 0,9,4
-    elif n == 21:  # L=4
-        triads = [(1,0,5), (3,4,7), (10,11,6), (17,16,13), (19,20,15)]
-    else:
-        raise ValueError("Unknown lattice size for tiling A (supported: L=1,2,4).")
-    used = set(u for tri in triads for u in tri)
-    leftovers = sorted(set(pos.keys()) - used)
-    return triads, leftovers
 
-def triad_tb_eigvec(Delta=1.0, pick='ground'):
+def custom_vbs_pairing(name: str):
     """
-    Closed-form eigenvectors of 3×3 'TB-like' triad matrix:
-       H = I + Delta * [[0,1,0],[1,0,1],[0,1,0]]  on (leg1, center, leg2).
-    Returns (eigenvalue, normalized eigenvector).
-    pick ∈ {'ground','mid','max'}.
+    Lieb lattice의 기하학적 구조를 고려하여 VBS 페어링을 직접 지정하는 함수.
+    
+    Args:
+        name (str): 격자의 이름 ('L=1', 'L=2', 'L=4')
+        
+    Returns:
+        list: 페어링된 스핀 (i, j) 쌍의 리스트
     """
-    vecs = np.array([
-        [ 0.5,           1/np.sqrt(2),  0.5          ],  # leg1
-        [-np.sqrt(2)/2,  0.0,           np.sqrt(2)/2 ],  # center
-        [ 0.5,          -1/np.sqrt(2),  0.5          ],  # leg2
-    ], dtype=float)
-    evals = np.array([1 - np.sqrt(2)*Delta, 1.0, 1 + np.sqrt(2)*Delta], dtype=float)
-    if pick in ('ground','min'):
-        idx = 0
-    elif pick in ('mid','middle'):
-        idx = 1
-    elif pick in ('max','top'):
-        idx = 2
-    else:
-        raise ValueError("pick ∈ {'ground','mid','max'}")
-    return evals[idx], vecs[:, idx]
+    if name == 'L=1':
+        pairs = [(0, 1), (2, 4), (3, 5), (6, 7)]
+        print(f"L=1 Custom Pairing: {pairs}")
+        return pairs
+        
+    elif name == 'L=2':
+        # 중앙의 '6'번 스핀만 남기고 모두 페어링
+        pairs = [(0, 1), (2, 3), (4, 7), (5, 8), (9, 10), (11, 12)]
+        print(f"L=2 Custom Pairing: {pairs} (unpaired: 6)")
+        return pairs
 
-def build_tri_seed_circuit_tbweighted(
-        pos, edges, Delta=1.0, phi_total=np.pi/2, pick='ground',
-        leftover_mode='AFM', eps=0.2, base='neel'):
+    elif name == 'L=4':
+        # 중앙의 '10'번 스핀을 중심으로 페어링
+        pairs = [
+            (0, 1), (2, 3), (4,7), (5,8), (6, 10), (12, 15),
+            (13, 16), (17, 18), (19, 20)
+        ]
+        print(f"L=4 Custom Pairing: {pairs} (unpaired: 10 and others)")
+        return pairs
+        
+    else:
+        # 정의되지 않은 격자에 대한 예외 처리
+        raise ValueError(f"'{name}'에 대한 custom pairing 규칙이 정의되지 않았습니다.")
+
+def build_vbs_singlet_seed_circuit(pos, edges, name=None):
     """
-    Construct a spin-only seed circuit on 1 qubit/site using triad-weighted Heisenberg entanglers.
-    For each triad (leg1,center,leg2), obtain eigenvector v=(w1,wc,w2), and split total angle:
-        φ_ab = sgn(w1*wc) * phi_total * |w1*wc| / (|w1*wc|+|w2*wc|)
-        φ_cb = sgn(w2*wc) * phi_total * |w2*wc| / (|w1*wc|+|w2*wc|)
-    Apply U = exp[-i φ (XX+YY+ZZ)/4] on (leg1,center) and (leg2,center).
-    leftovers: 'AFM' (do nothing beyond Néel) or 'Ry' (small Ry on leftovers).
+    Create VBS (Valence Bond Solid) singlet seed circuit.
+
+    Pairs sites into spin singlets: |ψ⟩ = (|01⟩ - |10⟩)/√2
+
+    This provides:
+    - S=0 for each pair (total spin zero)
+    - ⟨S_i·S_j⟩ = -3/4 (optimal AFM correlation)
+
+    Parameters:
+    -----------
+    pos : dict
+        Site positions {site_id: (x, y)}
+    edges : list
+        Nearest-neighbor edges [(i, j), ...]
+    name : str, optional
+        Lattice name ('L=1', 'L=2', 'L=4'). If None, inferred from size.
+
+    Returns:
+    --------
+    QuantumCircuit with VBS singlet state
     """
-    triads, leftovers = triads_tilingA_centered(pos)
     n_sites = len(pos)
-    qc = QuantumCircuit(n_sites, name="tri_seed_tbweighted")
+    qc = QuantumCircuit(n_sites, name="vbs_singlet")
 
-    # prepare S^z sector
-    if base == 'neel':
-        for q in sorted(pos.keys())[::2]:
-            qc.x(q)
-    elif base == 'none':
-        pass
-    else:
-        raise ValueError("base must be 'neel' or 'none'")
+    # Infer lattice name if not provided
+    if name is None:
+        if n_sites == 8: 
+            name = 'L=1'
+        elif n_sites == 13: 
+            name = 'L=2'
+        elif n_sites == 21: 
+            name = 'L=4'
+        else:
+            raise ValueError(f"Cannot infer lattice name for {n_sites} sites")
+    
+    # Find pairs using custom matching
+    pairs = custom_vbs_pairing(name)
+    
+    # Create singlet for each pair: |ψ⟩ = (|01⟩ - |10⟩)/√2
+    # This is a Bell state with phase correction
+    for i, j in pairs:
+        qc.h(i)       # |0⟩ → (|0⟩+|1⟩)/√2
+        qc.cx(i, j)   # (|00⟩+|11⟩)/√2 (Bell state)
+        qc.x(j)       # (|01⟩+|10⟩)/√2
+        qc.z(i)       # (|01⟩-|10⟩)/√2 (singlet!)
 
-    # local eigenvector weights → pair angles
-    _, v = triad_tb_eigvec(Delta=Delta, pick=pick)
-    w1, wc, w2 = [float(x) for x in v]
-    s1 = np.sign(w1*wc); s2 = np.sign(w2*wc)
-    denom = abs(w1*wc) + abs(w2*wc)
-    a1 = 0.0 if denom==0 else s1 * phi_total * (abs(w1*wc)/denom)
-    a2 = 0.0 if denom==0 else s2 * phi_total * (abs(w2*wc)/denom)
-
-    # helper to apply Heisenberg pair on sites (i,j)
-    sites_sorted = sorted(pos.keys())
-    site_index = {s: k for k, s in enumerate(sites_sorted)}
-    def apply_pair(i_site_id, j_site_id, phi):
-        a = site_index[i_site_id]; b = site_index[j_site_id]
-        for ax in 'XYZ':
-            lbl = _pauli_label_twoq(n_sites, a, b, ax)
-            evolve_pauli_string(qc, lbl, phi/4.0)
-
-    for (leg1, center, leg2) in triads:
-        apply_pair(leg1, center, a1)
-        apply_pair(leg2, center, a2)
-
-    if leftover_mode.upper() == 'AFM':
-        pass
-    elif leftover_mode.upper() == 'RY':
-        for j in leftovers:
-            qc.ry(float(eps), j)
-    else:
-        raise ValueError("leftover_mode must be 'AFM' or 'Ry'")
     return qc
+
 
 def _pauli_label_twoq(n_sites: int, i_site: int, j_site: int, axis: str) -> str:
     """
@@ -939,24 +614,12 @@ def get_seed_circuit(ansatz):
     if key in _SEED_CACHE:
         return _SEED_CACHE[key]
 
-    '''
     if getattr(ansatz, 'spin_only_flag', False):
-        seed = build_tri_seed_circuit_tbweighted(
-            ansatz.pos, getattr(ansatz, 'edges', []),
-            Delta=1.0, phi_total=np.pi/2, pick='ground',
-            leftover_mode='Ry', eps=0.2, base='neel'
-        )
-    '''
-
-    if getattr(ansatz, 'spin_only_flag', False):
-        seed = build_pair_seed_circuit(
-            ansatz.pos,
-            base='neel',
-            phi=np.pi/2
-        )
+        seed = build_vbs_singlet_seed_circuit(ansatz.pos, ansatz.edges)
 
     elif getattr(ansatz, 'fermion_only_flag', False):
-        seed = fermion_half_filling_seed_circuit(ansatz.pos, pattern='alt')
+        raise NotImplementedError("Fermionic seed not implemented yet.")
+    
     else:
         seed = QuantumCircuit(ansatz.n_qubits)
 
@@ -1207,9 +870,10 @@ def continuation_scan_J2(pos, edges, J1=1.0, J2_grid=np.linspace(0,0.6,13), reps
         results.append((j2, res))
     return results
 
-# === #
 
-# --- Convergence plotting helpers (iteration-wise energy/cost and depth sweep) ---
+#################################
+#  Convergence plotting helpers #
+#################################
 
 def plot_vqd_iteration_convergence(res, title=None):
     """Plot per-level energy and cost vs iteration to show convergence."""
@@ -1283,7 +947,9 @@ def report_convergence_and_depth(name: str,
         reuse=reuse_kw, **sweep_kwargs
     )
 
-# === #
+#######################################
+# Spin correlation / structure factor #
+#######################################
 
 _SDOTS_CACHE = {}   # key: (tuple(sorted(pos.items())), (i,j)) → (pauli_list, coeffs)
 
@@ -1303,8 +969,6 @@ def measure_SdotS_pairs(state, pos, pairs):
         out[(i,j)] = expval_from_prepared(state, prepared)
     return out
 
-# === #
-
 def spin_structure_factor(state, pos, qvec):
     sites = sorted(pos.keys()); N = len(sites)
     cache_ev = {}
@@ -1321,7 +985,30 @@ def spin_structure_factor(state, pos, qvec):
             val += phase * ev
     return float(np.real(val)/N)
 
-# === #
+#########################################
+# Exact Diagonalization helpers #
+#########################################
+
+
+def ED_energy(H):
+    """
+    Return exact diagonalization energies(vals) and eigenvectors(vecs) of H.
+    """
+    vals, vecs = np.linalg.eigh(H.to_matrix())                              # 완전 대각화(ED)
+    e0 = vals.min()                                                         # 정확 GS 에너지
+    mask = np.isclose(vals, e0, atol=1e-9)                                  # 바닥 에너지 동일성
+    G = vecs[:, mask]                                                       # 바닥 부공간 벡터들
+    kdeg = G.shape[1] if G.ndim > 1 else 1                                  # 축퇴도 k
+    print(f"E_exact = {e0:.6f}  (ground degeneracy k={kdeg})")          # 정확 에너지 로깅
+    return vals, vecs                                    # 나중 플롯용 저장
+
+
+
+#########################################################
+# Demo wrappers for J1–J2 spin model on Lieb lattices
+#########################################################
+
+
 
 # ===== Demo wrapper (no auto-exec): L=1 spin J1–J2 energies + convergence =====
 def demo_spin_L1(J1=1.0, J2=0.3, reps=2):
@@ -1353,37 +1040,6 @@ def demo_spin_L1(J1=1.0, J2=0.3, reps=2):
     )
     return res
 
-# ===== Demo wrapper (no auto-exec): L=1 KMH (fermion-only) energies + convergence =====
-def demo_kmh_L1(t=1.0, tp=0.2, lambda_SO=0.1, U=2.0, reps=2):
-    ans_kmh = HybridVQDAnsatz(
-        pos1, E1,
-        t=t, tp=tp, lambda_SO=lambda_SO, U=U,
-        J1=0.0, J2=0.0,
-        reps=reps,
-        fermion_only=True
-    )
-    H_kmh, _ = build_KMH_pauli(pos1, E1, t=t, tp=tp, lambda_SO=lambda_SO, U=U)
-    res_kmh  = vqd_auto(
-        ans_kmh, H_kmh, k_levels=3, use_restarts=True, verbose=True,
-        fermion_defaults=(
-            dict(beta=8.0, maxiter=250, method="Nelder-Mead", n_restarts=6),
-            dict(beta=8.0, maxiter=250, method="Nelder-Mead")
-        )
-    )
-    print("KMH energies:", res_kmh["energies"])
-    current_reps_e = ans_kmh.reps
-    report_convergence_and_depth(
-        name="KMH (L=1)",
-        res_at_reps=res_kmh,
-        build_ansatz_fn=lambda p: HybridVQDAnsatz(pos1, E1, t=t, tp=tp, lambda_SO=lambda_SO, U=U, reps=p, fermion_only=True),
-        build_H_fn=lambda: H_kmh,
-        reps_list=[1,2,3],
-        k_levels=3,
-        sweep_kwargs=dict(beta=8.0, maxiter=200, method="Nelder-Mead", n_restarts=4, reuse={current_reps_e: res_kmh})
-    )
-    return res_kmh
-
-# ===== Demo wrappers: L=2/L=4 spin (J1–J2) and KMH (fermion-only) =====
 def demo_spin_L2(J1=1.0, J2=0.30, reps=2):
     ans_spin = SpinJ1J2SymAnsatz(pos2, E2, J1=J1, J2=J2, reps=reps)
     H_spin, meta = build_J1J2_spin_pauli(pos2, E2, J1=J1, J2=J2)
@@ -1419,35 +1075,6 @@ def demo_spin_L2(J1=1.0, J2=0.30, reps=2):
         sweep_kwargs=dict(beta=30.0, maxiter=400, method="Nelder-Mead", n_restarts=6, reuse={current_reps: res})
     )
     return res
-
-def demo_kmh_L2(t=1.0, tp=0.2, lambda_SO=0.1, U=2.0, reps=2):
-    ans_kmh = HybridVQDAnsatz(
-        pos2, E2,
-        t=t, tp=tp, lambda_SO=lambda_SO, U=U,
-        J1=0.0, J2=0.0,
-        reps=reps,
-        fermion_only=True
-    )
-    H_kmh, _ = build_KMH_pauli(pos2, E2, t=t, tp=tp, lambda_SO=lambda_SO, U=U)
-    res_kmh  = vqd_auto(
-        ans_kmh, H_kmh, k_levels=3, use_restarts=True, verbose=True,
-        fermion_defaults=(
-            dict(beta=8.0, maxiter=250, method="Nelder-Mead", n_restarts=6),
-            dict(beta=8.0, maxiter=250, method="Nelder-Mead")
-        )
-    )
-    print("KMH energies (L=2):", res_kmh["energies"])
-    current_reps_e = ans_kmh.reps
-    report_convergence_and_depth(
-        name="KMH (L=2)",
-        res_at_reps=res_kmh,
-        build_ansatz_fn=lambda p: HybridVQDAnsatz(pos2, E2, t=t, tp=tp, lambda_SO=lambda_SO, U=U, reps=p, fermion_only=True),
-        build_H_fn=lambda: H_kmh,
-        reps_list=[1,2,3],
-        k_levels=3,
-        sweep_kwargs=dict(beta=8.0, maxiter=200, method="Nelder-Mead", n_restarts=4, reuse={current_reps_e: res_kmh})
-    )
-    return res_kmh
 
 def demo_spin_L4(J1=1.0, J2=0.30, reps=2):
     ans_spin = SpinJ1J2SymAnsatz(pos4, E4, J1=J1, J2=J2, reps=reps)
@@ -1485,34 +1112,7 @@ def demo_spin_L4(J1=1.0, J2=0.30, reps=2):
     )
     return res
 
-def demo_kmh_L4(t=1.0, tp=0.2, lambda_SO=0.1, U=2.0, reps=2):
-    ans_kmh = HybridVQDAnsatz(
-        pos4, E4,
-        t=t, tp=tp, lambda_SO=lambda_SO, U=U,
-        J1=0.0, J2=0.0,
-        reps=reps,
-        fermion_only=True
-    )
-    H_kmh, _ = build_KMH_pauli(pos4, E4, t=t, tp=tp, lambda_SO=lambda_SO, U=U)
-    res_kmh  = vqd_auto(
-        ans_kmh, H_kmh, k_levels=3, use_restarts=True, verbose=True,
-        fermion_defaults=(
-            dict(beta=8.0, maxiter=250, method="Nelder-Mead", n_restarts=6),
-            dict(beta=8.0, maxiter=250, method="Nelder-Mead")
-        )
-    )
-    print("KMH energies (L=4):", res_kmh["energies"])
-    current_reps_e = ans_kmh.reps
-    report_convergence_and_depth(
-        name="KMH (L=4)",
-        res_at_reps=res_kmh,
-        build_ansatz_fn=lambda p: HybridVQDAnsatz(pos4, E4, t=t, tp=tp, lambda_SO=lambda_SO, U=U, reps=p, fermion_only=True),
-        build_H_fn=lambda: H_kmh,
-        reps_list=[1,2,3],
-        k_levels=3,
-        sweep_kwargs=dict(beta=8.0, maxiter=200, method="Nelder-Mead", n_restarts=4, reuse={current_reps_e: res_kmh})
-    )
-    return res_kmh
+
 # (Optional) Small exact diagonalization for small Pauli Hamiltonians
 def exact_eigs_sparse_pauli(H: SparsePauliOp, max_qubits: int = 12):
     """Return sorted eigenvalues of H (dense ED). Guarded to avoid huge matrices."""

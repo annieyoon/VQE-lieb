@@ -204,10 +204,7 @@ def build_J1J2_spin_pauli(pos, edges, J1=1.0, J2=0.0):
     n = len(sites)
     site_index = {i: idx for idx,i in enumerate(sites)}
     NN = sorted({_sort_edge(u,v) for u,v in edges})
-
-    # Use the orientation-aware split and keep only diagonal NNN for J2
-    J1_h, J1_v, J2_dA, J2_dB = split_J_channels(pos, edges)
-    J2_pairs = sorted(set(J2_dA) | set(J2_dB))
+    NNN, _ = find_NNN_pairs(edges)
 
     def twoq_axis_label(i_site, j_site, axis):
         s = ['I']*n
@@ -221,12 +218,12 @@ def build_J1J2_spin_pauli(pos, edges, J1=1.0, J2=0.0):
         for ax in 'XYZ':
             terms.append((twoq_axis_label(a,b,ax), J1/4))
     # J2 on diagonal NNN only (consistent with ansatz channels)
-    for (a,b) in J2_pairs:
+    for (a,b) in NNN:
         for ax in 'XYZ':
             terms.append((twoq_axis_label(a,b,ax), J2/4))
 
     H = SparsePauliOp.from_list(terms).simplify()
-    return H, {"n_qubits": n, "NN": NN, "NNN": J2_pairs}
+    return H, {"n_qubits": n, "NN": NN, "NNN": NNN}
 
 # ---------- (3) Compile exp(-i * angle * Pauli_string) to a circuit ----------
 def evolve_pauli_string(qc: QuantumCircuit, label: str, angle: float):
@@ -999,12 +996,32 @@ def ED_energy(H):
     Return exact diagonalization energies(vals) and eigenvectors(vecs) of H.
     """
     vals, vecs = np.linalg.eigh(H.to_matrix())                              # 완전 대각화(ED)
-    e0 = vals.min()                                                         # 정확 GS 에너지
+    e0 = vals.min()  
     mask = np.isclose(vals, e0, atol=1e-9)                                  # 바닥 에너지 동일성
-    G = vecs[:, mask]                                                       # 바닥 부공간 벡터들
-    kdeg = G.shape[1] if G.ndim > 1 else 1                                  # 축퇴도 k
-    print(f"E_exact = {e0:.6f}  (ground degeneracy k={kdeg})")          # 정확 에너지 로깅
-    return vals, vecs                                    # 나중 플롯용 저장
+    G0 = vecs[:, mask]                                                       # 바닥 부공간 벡터들
+    kdeg0 = G0.shape[1] if G0.ndim > 1 else 1                                  # 축퇴도 k
+    print(f"E0_exact = {e0:.6f}  (ground degeneracy k={kdeg0})")          # 정확 에너지 로깅
+    
+    vals = vals[~mask]
+    vecs = vecs[:, ~mask]
+    e1 = vals.min()
+    mask = np.isclose(vals, e1, atol=1e-9)
+    G1 = vecs[:, mask]
+    kdeg1 = np.sum(mask) if mask.ndim == 1 else mask.shape[1]
+    print(f"E1_exact = {e1:.6f}  (1st excited degeneracy k={kdeg1})")  # 1차 여기자 에너지 로
+
+    vals = vals[~mask]
+    vecs = vecs[:, ~mask]
+    e2 = vals.min()
+    mask = np.isclose(vals, e2, atol=1e-9)
+    G2 = vecs[:, mask]
+    kdeg2 = np.sum(mask) if mask.ndim == 1 else mask.shape[1]
+    print(f"E2_exact = {e2:.6f}  (2nd excited degeneracy k={kdeg2})")  # 2차 여기자 에너지 로깅
+
+    return {
+        "energies": [e0, e1, e2],
+        "states": [G0, G1, G2],
+    }                        # 나중 플롯용 저장
 
 
 

@@ -9,6 +9,9 @@ from itertools import combinations
 from concurrent.futures import ThreadPoolExecutor
 import threading
 import networkx as nx
+import os
+from datetime import datetime
+import pickle
 
 
 #####################################################
@@ -181,13 +184,14 @@ pos1, E1 = lieb_L1()
 pos2, E2 = lieb_L2()
 pos4, E4 = lieb_L4()
 
-
-fig, axs = plt.subplots(1,3, figsize=(12,4))
-plot_lieb(pos1, E1, ax=axs[0], title="L=1")
-plot_lieb(pos2, E2, ax=axs[1], title="L=2")
-plot_lieb(pos4, E4, ax=axs[2], title="L=4")
-plt.tight_layout()
-plt.show()
+# Note: Visualization is disabled by default for headless execution
+# Uncomment below to plot lattice structures in interactive mode
+# fig, axs = plt.subplots(1,3, figsize=(12,4))
+# plot_lieb(pos1, E1, ax=axs[0], title="L=1")
+# plot_lieb(pos2, E2, ax=axs[1], title="L=2")
+# plot_lieb(pos4, E4, ax=axs[2], title="L=4")
+# plt.tight_layout()
+# plt.show()
 
 # ---------- Optional: pure-spin Heisenberg J1-J2 on spins (1 qubit per site) ----------
 def build_J1J2_spin_pauli(pos, edges, J1=1.0, J2=0.0):
@@ -1354,3 +1358,388 @@ def run_and_plot_lattices_spin(lattices: List[Tuple[str, Dict[int, Tuple[float,f
     return out
 
 # ==== #
+
+#########################################
+# Results saving utilities              #
+#########################################
+
+def load_results_from_pickle(filepath):
+    """
+    Load results from a pickle file.
+
+    Parameters:
+    -----------
+    filepath : str
+        Path to the pickle file
+
+    Returns:
+    --------
+    dict : The saved data dictionary
+
+    Example:
+    --------
+    # Load VQD results
+    data = load_results_from_pickle("results/20250108_123456/L1_vqd_energies.pkl")
+    energies = data["energies"]
+    states = data["states"]
+    params = data["params"]
+
+    # Load scan results
+    scan_data = load_results_from_pickle("results/20250108_123456/L1_J2_scan.pkl")
+    scan = scan_data["scan"]
+    analysis = scan_data["analysis"]
+    """
+    with open(filepath, 'rb') as f:
+        data = pickle.load(f)
+    return data
+
+def setup_results_directory(base_dir="results"):
+    """
+    Create results directory with timestamp subdirectory.
+    Returns the path to the results subdirectory.
+    """
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    results_path = os.path.join(base_dir, timestamp)
+    os.makedirs(results_path, exist_ok=True)
+    print(f"Results will be saved to: {results_path}")
+    return results_path
+
+def save_vqd_results_to_pickle(results, filename, results_dir, lattice_params=None):
+    """
+    Save VQD results to pickle file including all states (eigenvectors).
+
+    Parameters:
+    -----------
+    results : dict
+        VQD results dictionary containing 'energies', 'params', 'states', etc.
+    filename : str
+        Base filename (without extension)
+    results_dir : str
+        Directory to save results
+    lattice_params : dict, optional
+        Additional parameters like J1, J2, reps, etc.
+    """
+    filepath = os.path.join(results_dir, f"{filename}.pkl")
+
+    # Create a complete results dictionary including eigenvectors
+    save_data = {
+        "energies": results["energies"],
+        "params": results["params"],
+        "states": results["states"],  # Statevectors (eigenvectors)
+        "hist": results.get("hist", None),
+        "lattice_params": lattice_params,
+    }
+
+    # Save as pickle
+    with open(filepath, 'wb') as f:
+        pickle.dump(save_data, f)
+
+    print(f"Saved VQD results (including eigenvectors) to: {filepath}")
+
+    return filepath
+
+
+def save_scan_results_to_pickle(scan, analysis, filename, results_dir, lattice_name=None):
+    """
+    Save J2 scan results to pickle file.
+
+    Parameters:
+    -----------
+    scan : dict
+        Scan results with J2, E0, E1, E2, Sq data
+    analysis : dict
+        Analysis results with gap, DeltaS, etc.
+    filename : str
+        Base filename (without extension)
+    results_dir : str
+        Directory to save results
+    lattice_name : str, optional
+        Name of the lattice (L=1, L=2, L=4)
+    """
+    filepath = os.path.join(results_dir, f"{filename}.pkl")
+
+    # Save complete data as pickle
+    save_data = {
+        "scan": scan,
+        "analysis": analysis,
+        "lattice_name": lattice_name,
+    }
+
+    with open(filepath, 'wb') as f:
+        pickle.dump(save_data, f)
+
+    print(f"Saved scan results to: {filepath}")
+
+    return filepath
+
+def save_spin_correlations_to_pickle(state, pos, edges, filename, results_dir, lattice_params=None):
+    """
+    Save spin correlation measurements to pickle file.
+
+    Parameters:
+    -----------
+    state : Statevector
+        Quantum state to measure
+    pos : dict
+        Site positions
+    edges : list
+        Edges defining NN pairs
+    filename : str
+        Base filename
+    results_dir : str
+        Directory to save results
+    lattice_params : dict, optional
+        Additional parameters like J1, J2, etc.
+    """
+    filepath = os.path.join(results_dir, f"{filename}.pkl")
+
+    # Get NN and NNN pairs
+    NN = sorted({_sort_edge(*e) for e in edges})
+    NNN, _ = find_NNN_pairs(edges)
+
+    # Measure correlations
+    nn_corr = measure_SdotS_pairs(state, pos, NN)
+    nnn_corr = measure_SdotS_pairs(state, pos, NNN)
+
+    # Save as pickle
+    save_data = {
+        "nn_correlations": nn_corr,
+        "nnn_correlations": nnn_corr,
+        "lattice_params": lattice_params,
+    }
+
+    with open(filepath, 'wb') as f:
+        pickle.dump(save_data, f)
+
+    print(f"Saved spin correlations to: {filepath}")
+
+    return filepath
+
+#########################################
+# Main execution functions              #
+#########################################
+
+def run_and_save_demo_L1(J1=1.0, J2=0.3, reps=2, results_dir=None):
+    """Run L=1 demo and save results to CSV"""
+    if results_dir is None:
+        results_dir = setup_results_directory()
+
+    print("\n" + "="*60)
+    print(f"Running L=1 demo with J1={J1}, J2={J2}, reps={reps}")
+    print("="*60 + "\n")
+
+    # Run VQD
+    ans_spin = SpinJ1J2SymAnsatz(pos1, E1, J1=J1, J2=J2, reps=reps)
+    H_spin, _ = build_J1J2_spin_pauli(pos1, E1, J1=J1, J2=J2)
+    res = vqd_auto(
+        ans_spin, H_spin, k_levels=3, use_restarts=True, verbose=True,
+        spin_defaults=(
+            dict(beta=30.0, maxiter=500, method="Nelder-Mead", n_restarts=10),
+            dict(beta=30.0, maxiter=500, method="Nelder-Mead")
+        )
+    )
+
+    # Save VQD energies and parameters
+    lattice_params = {"lattice": "L=1", "J1": J1, "J2": J2, "reps": reps}
+    save_vqd_results_to_pickle(res, "L1_vqd_energies", results_dir, lattice_params)
+
+    # Save spin correlations
+    gs = res["states"][0]
+    save_spin_correlations_to_pickle(gs, pos1, E1, "L1_spin_correlations", results_dir, lattice_params)
+
+    # Calculate and save structure factor
+    Sq = spin_structure_factor(gs, pos1, qvec=(np.pi, np.pi))
+    sq_filepath = os.path.join(results_dir, "L1_structure_factor.pkl")
+    sq_data = {
+        "structure_factor": Sq,
+        "q_vector": (np.pi, np.pi),
+        "lattice_params": lattice_params,
+    }
+    with open(sq_filepath, 'wb') as f:
+        pickle.dump(sq_data, f)
+    print(f"Saved structure factor to: {sq_filepath}")
+
+    print("\n" + "="*60)
+    print(f"L=1 results saved to: {results_dir}")
+    print("="*60 + "\n")
+
+    return res, results_dir
+
+def run_and_save_demo_L2(J1=1.0, J2=0.3, reps=2, results_dir=None):
+    """Run L=2 demo and save results to CSV"""
+    if results_dir is None:
+        results_dir = setup_results_directory()
+
+    print("\n" + "="*60)
+    print(f"Running L=2 demo with J1={J1}, J2={J2}, reps={reps}")
+    print("="*60 + "\n")
+
+    # Run VQD
+    ans_spin = SpinJ1J2SymAnsatz(pos2, E2, J1=J1, J2=J2, reps=reps)
+    H_spin, meta = build_J1J2_spin_pauli(pos2, E2, J1=J1, J2=J2)
+    res = vqd_auto(
+        ans_spin, H_spin, k_levels=3, use_restarts=True, verbose=True,
+        spin_defaults=(
+            dict(beta=30.0, maxiter=400, method="Nelder-Mead", n_restarts=6),
+            dict(beta=30.0, maxiter=400, method="Nelder-Mead")
+        )
+    )
+
+    # Save results
+    lattice_params = {"lattice": "L=2", "J1": J1, "J2": J2, "reps": reps}
+    save_vqd_results_to_pickle(res, "L2_vqd_energies", results_dir, lattice_params)
+
+    # Save spin correlations
+    gs = res["states"][0]
+    save_spin_correlations_to_pickle(gs, pos2, E2, "L2_spin_correlations", results_dir, lattice_params)
+
+    # Calculate and save structure factor
+    Sq = spin_structure_factor(gs, pos2, qvec=(np.pi, np.pi))
+    sq_filepath = os.path.join(results_dir, "L2_structure_factor.pkl")
+    sq_data = {
+        "structure_factor": Sq,
+        "q_vector": (np.pi, np.pi),
+        "lattice_params": lattice_params,
+    }
+    with open(sq_filepath, 'wb') as f:
+        pickle.dump(sq_data, f)
+    print(f"Saved structure factor to: {sq_filepath}")
+
+    print("\n" + "="*60)
+    print(f"L=2 results saved to: {results_dir}")
+    print("="*60 + "\n")
+
+    return res, results_dir
+
+def run_and_save_demo_L4(J1=1.0, J2=0.3, reps=2, results_dir=None):
+    """Run L=4 demo and save results to CSV"""
+    if results_dir is None:
+        results_dir = setup_results_directory()
+
+    print("\n" + "="*60)
+    print(f"Running L=4 demo with J1={J1}, J2={J2}, reps={reps}")
+    print("="*60 + "\n")
+
+    # Run VQD
+    ans_spin = SpinJ1J2SymAnsatz(pos4, E4, J1=J1, J2=J2, reps=reps)
+    H_spin, meta = build_J1J2_spin_pauli(pos4, E4, J1=J1, J2=J2)
+    res = vqd_auto(
+        ans_spin, H_spin, k_levels=3, use_restarts=True, verbose=True,
+        spin_defaults=(
+            dict(beta=30.0, maxiter=300, method="Nelder-Mead", n_restarts=4),
+            dict(beta=30.0, maxiter=300, method="Nelder-Mead")
+        )
+    )
+
+    # Save results
+    lattice_params = {"lattice": "L=4", "J1": J1, "J2": J2, "reps": reps}
+    save_vqd_results_to_pickle(res, "L4_vqd_energies", results_dir, lattice_params)
+
+    # Save spin correlations
+    gs = res["states"][0]
+    save_spin_correlations_to_pickle(gs, pos4, E4, "L4_spin_correlations", results_dir, lattice_params)
+
+    # Calculate and save structure factor
+    Sq = spin_structure_factor(gs, pos4, qvec=(np.pi, np.pi))
+    sq_filepath = os.path.join(results_dir, "L4_structure_factor.pkl")
+    sq_data = {
+        "structure_factor": Sq,
+        "q_vector": (np.pi, np.pi),
+        "lattice_params": lattice_params,
+    }
+    with open(sq_filepath, 'wb') as f:
+        pickle.dump(sq_data, f)
+    print(f"Saved structure factor to: {sq_filepath}")
+
+    print("\n" + "="*60)
+    print(f"L=4 results saved to: {results_dir}")
+    print("="*60 + "\n")
+
+    return res, results_dir
+
+def run_and_save_J2_scan(lattice_name, J1=1.0, J2_list=None, reps=2,
+                         beta=30.0, maxiter=500, n_restarts=8, results_dir=None):
+    """
+    Run J2 scan for a specific lattice and save results.
+
+    Parameters:
+    -----------
+    lattice_name : str
+        'L=1', 'L=2', or 'L=4'
+    """
+    if results_dir is None:
+        results_dir = setup_results_directory()
+
+    if J2_list is None:
+        J2_list = np.linspace(0.0, 0.6, 13)
+
+    print("\n" + "="*60)
+    print(f"Running J2 scan for {lattice_name}")
+    print(f"J2 range: {J2_list[0]:.3f} to {J2_list[-1]:.3f} ({len(J2_list)} points)")
+    print("="*60 + "\n")
+
+    # Select lattice
+    if lattice_name == "L=1":
+        pos, edges = pos1, E1
+    elif lattice_name == "L=2":
+        pos, edges = pos2, E2
+    elif lattice_name == "L=4":
+        pos, edges = pos4, E4
+    else:
+        raise ValueError(f"Unknown lattice: {lattice_name}")
+
+    # Run scan
+    scan, analysis = spin_scan_continuation_cached(
+        lattice_name, pos, edges,
+        J1=J1, J2_list=J2_list, reps=reps,
+        beta=beta, maxiter=maxiter,
+        n_restarts=n_restarts, method="Nelder-Mead"
+    )
+
+    # Save results
+    filename = f"{lattice_name.replace('=', '')}_J2_scan"
+    save_scan_results_to_pickle(scan, analysis, filename, results_dir, lattice_name)
+
+    print("\n" + "="*60)
+    print(f"{lattice_name} J2 scan results saved to: {results_dir}")
+    print("="*60 + "\n")
+
+    return scan, analysis, results_dir
+
+# Main execution block
+if __name__ == "__main__":
+    # Disable matplotlib display (for headless/tmux execution)
+    plt.ioff()
+    plt.switch_backend('Agg')
+
+    # Setup results directory
+    results_dir = setup_results_directory("results")
+
+    print("\n" + "="*60)
+    print("VQE J1-J2 Lieb Lattice Calculation")
+    print("="*60 + "\n")
+
+    # Example: Run L=1 demo
+    # Uncomment to run:
+    # res_L1, _ = run_and_save_demo_L1(J1=1.0, J2=0.3, reps=2, results_dir=results_dir)
+
+    # Example: Run L=2 demo
+    # Uncomment to run:
+    # res_L2, _ = run_and_save_demo_L2(J1=1.0, J2=0.3, reps=2, results_dir=results_dir)
+
+    # Example: Run L=4 demo
+    # Uncomment to run:
+    # res_L4, _ = run_and_save_demo_L4(J1=1.0, J2=0.3, reps=2, results_dir=results_dir)
+
+    # Example: Run J2 scan for L=1
+    # Uncomment to run:
+    # scan_L1, analysis_L1, _ = run_and_save_J2_scan(
+    #     "L=1", J1=1.0, J2_list=np.linspace(0.0, 0.6, 13),
+    #     reps=2, beta=30.0, maxiter=500, n_restarts=8,
+    #     results_dir=results_dir
+    # )
+
+    print("\n" + "="*60)
+    print("To run calculations, uncomment the desired function calls")
+    print("in the if __name__ == '__main__': block")
+    print("="*60 + "\n")

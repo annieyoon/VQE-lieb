@@ -1880,7 +1880,7 @@ def run_and_save_demo_L1_seokhun_SLSQP(J1=1.0, J2=0.3, reps=5, results_dir=None)
                     [(1,2), (6,7)],
                     [(3,5), (4,7)]]
 
-    pairs = [(0,1), (2,4), (3,5), (6,7)]
+    pairs = custom_vbs_pairing('L=1')  # L=1 singlet pairs
     H, _ = build_J1J2_spin_pauli(pos, edges, J1=J1, J2=J2)
     
     # VQE 설정 및 실행
@@ -1914,9 +1914,9 @@ def run_and_save_demo_L2_seokhun_SLSQP(J1=1.0, J2=0.3, reps=5, results_dir=None)
     # Define mixer layers and pairs for L=2
     mixer_layers = [[(0,1), (2,3), (4,7), (5,8), (9,10), (11,12)],
                     [(0,3), (1,4), (2,5), (6,9), (7,10), (8,11)],
-                    [(3,6), (4,7), (5,8), (9,12)]]
+                    [(3,6), (4,7), (5,8), (9,12)]] # 이거 수정해야할듯.
 
-    pairs = [(0,1), (2,3), (4,7), (5,8), (9,10), (11,12)]  # L=2 singlet pairs
+    pairs = custom_vbs_pairing('L=2')  # L=2 singlet pairs
     H, _ = build_J1J2_spin_pauli(pos, edges, J1=J1, J2=J2)
     
     # VQE 설정 및 실행

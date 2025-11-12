@@ -3,6 +3,7 @@ import matplotlib.pyplot as plt
 from scipy.optimize import minimize
 from typing import List, Tuple, Dict
 from qiskit import QuantumCircuit
+from qiskit.circuit import ParameterVector
 from qiskit.quantum_info import Statevector, SparsePauliOp, Pauli
 from tqdm import tqdm
 from itertools import combinations
@@ -11,6 +12,9 @@ import threading
 import networkx as nx
 import os
 from datetime import datetime
+from qiskit_algorithms.minimum_eigensolvers import VQE
+from qiskit_algorithms.optimizers import SLSQP
+from qiskit.primitives import Estimator as EstimatorV1
 import pickle
 
 
@@ -314,6 +318,69 @@ def split_J_channels(pos, edges):
     return sorted(J1_h), sorted(J1_v), sorted(J2_dA), sorted(J2_dB)
 
 
+#######################################
+#      Build Ansatz (seokhun ver)     #
+#######################################
+# ---------- Ansatz (Init from specified pairs) ----------
+def build_ansatz(
+    p_layers, # = depth
+    n, # = num of qubits
+    nn_edges, # = list of NN edges
+    nnn_edges, # = list of NNN edges
+    mixer_layers,          # [[...], [...], ...]
+    pairs,                # [(i,j), ...] — singlet
+):
+    """요청된 ansatz 유형과 층수로 파라메트릭 회로 구축"""
+    def mixer_edges_for_layer(layer_index):
+        """해당 레이어에서 사용할 mixer 에지 집합 리턴"""
+        if not mixer_layers: return []                                          # 없으면 빈 리스트
+        first = mixer_layers[0]
+        if isinstance(first, tuple):  return mixer_layers                        # (호환 잔재) tuple일 때
+        elif isinstance(first, list): return mixer_layers[layer_index % len(mixer_layers)]  # 라운드-로빈
+        else: raise ValueError("mixer_layers 형식 오류")
+
+        # ---------- Init subcircuits ----------
+    def _prep_singlet_subcircuit():
+        """2큐빗 singlet 준비 서킷: (|01> - |10>)/√2"""
+        qc = QuantumCircuit(2, name="prep_singlet")                                 # 2큐빗 회로
+        vec = np.zeros(4, dtype=complex)                                            # 상태 벡터 4원소
+        vec[1] = 1/np.sqrt(2)   # |01>                                              # |01> 성분
+        vec[2] = -1/np.sqrt(2)  # |10>                                              # |10> 성분(마이너스)
+        qc.initialize(vec, [0, 1])                                                  # 초기화
+        return qc
+
+    #---- Init: dimers는 singlet로, singletons는 |0> 유지 ----
+    init = QuantumCircuit(n, name=f"Init(per edge)") # 0. 초기화 회로
+    sing = _prep_singlet_subcircuit() # 1. singlet 준비
+    for (i, j) in pairs:
+        init = init.compose(sing, qubits=[i, j])  # 1을 각 pair에 위치시키기 
+    init.barrier()
+
+    # ---- Heisenberg pair gate ----
+    def heis_pair(qc, theta, i, j):
+        """한 쌍(i,j)에 RXX/YY/ZZ(2θ) 적용: XX+YY+ZZ의 Trotter식 한 블록"""
+        qc.rxx(2*theta, i, j); qc.ryy(2*theta, i, j); qc.rzz(2*theta, i, j)
+
+    # ---- Body ----
+    # mixer 1개 + NN 각 에지 + NNN 각 에지 → 층마다 파라미터
+    num = 1 + len(nn_edges) + len(nnn_edges)                                 # 층당 파라미터 개수
+    params = ParameterVector('θ', p_layers*num)                              # 전체 파라미터 벡터
+    qc = QuantumCircuit(n); t = 0                                            # 본체 회로 및 인덱스
+    for p in range(p_layers):
+        θ0 = params[t]; t += 1                                               # mixer용 θ
+        for (i, j) in mixer_edges_for_layer(p): heis_pair(qc, θ0, i, j)      # mixer 블록
+        for (i, j) in nn_edges:                                              # 모든 NN 에지
+            θe = params[t]; t += 1; heis_pair(qc, θe, i, j)
+        for (i, j) in nnn_edges:                                             # 모든 NNN(대각)
+            θe2 = params[t]; t += 1; heis_pair(qc, θe2, i, j)
+        qc.barrier()                                                         # 레이어 구분
+
+    return init.compose(qc)  
+
+
+#######################################
+#      Build Ansatz (original ver)     #
+#######################################
 class SpinJ1J2SymAnsatz:
     """
     Spin-only variational ansatz that respects basic lattice symmetries while
@@ -451,43 +518,6 @@ def build_pair_seed_circuit(pos, pairs=None, base='neel', phi=np.pi/2):
         apply_pair(i, j, phi)
 
     return qc
-
-
-# ---- Spin-1/2 operators on 1 qubit/site (Heisenberg space) ----
-# ---------- 2-pair weighted initial seed --------------
-def build_pair_seed_circuit(pos, pairs=None, base='neel', phi=np.pi/2):
-    """
-    Construct a spin-only seed circuit on 1 qubit/site using simple Heisenberg pair entanglers.
-    """
-    n_sites = len(pos)
-    qc = QuantumCircuit(n_sites, name="pair_seed")
-
-    # prepare base (like Néel state)
-    if base == 'neel':
-        for q in sorted(pos.keys())[::2]:
-            qc.x(q)
-
-    # default pair grouping for L=1
-    if pairs is None:
-        pairs = [(0,1), (2,4), (3,5), (6,7)]
-
-    # site index mapping
-    sites_sorted = sorted(pos.keys())
-    site_index = {s: k for k, s in enumerate(sites_sorted)}
-
-    def apply_pair(i_site, j_site, angle):
-        a = site_index[i_site]
-        b = site_index[j_site]
-        for ax in 'XYZ':
-            lbl = _pauli_label_twoq(n_sites, a, b, ax)
-            evolve_pauli_string(qc, lbl, angle/4.0)
-
-    # apply to each pair
-    for (i, j) in pairs:
-        apply_pair(i, j, phi)
-
-    return qc
-
 
 
 def custom_vbs_pairing(name: str):
@@ -1532,9 +1562,9 @@ def save_spin_correlations_to_pickle(state, pos, edges, filename, results_dir, l
 
     return filepath
 
-#########################################
-# Main execution functions              #
-#########################################
+###############################
+# run and save demo           #
+###############################
 
 def run_and_save_demo_L1(J1=1.0, J2=0.3, reps=2, results_dir=None):
     """Run L=1 demo and save results to CSV"""
@@ -1722,6 +1752,144 @@ def run_and_save_J2_scan(lattice_name, J1=1.0, J2_list=None, reps=2,
     print("="*60 + "\n")
 
     return scan, analysis, results_dir
+
+
+###############################
+# run and save demo - seokhun ansatz ver   #
+###############################
+
+def run_and_save_demo_L1_seokhun(J1=1.0, J2=0.3, reps=2, results_dir=None):
+    """Run L=1 demo using build_ansatz and save results"""
+    if results_dir is None:
+        results_dir = setup_results_directory()
+
+    print("\n" + "="*60)
+    print(f"Running L=1 demo (seokhun ansatz) with J1={J1}, J2={J2}, reps={reps}")
+    print("="*60 + "\n")
+
+    # Get L=1 lattice
+    pos, edges = pos1, E1
+    nn_edges = edges
+    nnn_edges, _ = find_NNN_pairs(edges)
+    
+    # Define mixer layers and pairs for L=1
+    # mixer_layers = [[(0,1), (5,6)],
+    #                 [(0,3), (2,4)],
+    #                 [(1,2), (6,7)],
+    #                 [(3,5), (4,7)]]
+    mixer_layers = []
+    pairs = [(0,1), (2,4), (3,5), (6,7)]
+    
+    # Build ansatz using build_ansatz function
+    qc_ansatz = build_ansatz(
+        p_layers=reps,
+        n=len(pos),
+        nn_edges=nn_edges,
+        nnn_edges=nnn_edges,
+        mixer_layers=mixer_layers,
+        pairs=pairs
+    )
+    
+    # Create wrapper class to match expected interface
+    class AnsatzWrapper:
+        def __init__(self, circuit, pos, edges):
+            self.circuit = circuit
+            self.pos = pos  # Add pos attribute
+            self.edges = edges  # Add edges attribute
+            self._num_parameters = len(circuit.parameters)
+            
+        def num_parameters(self):
+            return self._num_parameters
+            
+        def build(self, thetas):
+            return self.circuit.assign_parameters(thetas)
+            
+        @property
+        def spin_only_flag(self):
+            return True
+            
+        @property
+        def fermion_only_flag(self):
+            return False
+    
+    ans_spin = AnsatzWrapper(qc_ansatz, pos, edges)
+    
+    # Build Hamiltonian
+    H_spin, _ = build_J1J2_spin_pauli(pos, edges, J1=J1, J2=J2)
+    
+    # Run VQD
+    res = vqd_auto(
+        ans_spin, H_spin, k_levels=3,
+        use_restarts=True, verbose=True,
+        spin_defaults=(
+            dict(beta=30.0, maxiter=1000, method="Nelder-Mead", n_restarts=2),
+            dict(beta=30.0, maxiter=1000, method="Nelder-Mead")
+        )
+    )
+
+    # Save results...
+    lattice_params = {"lattice": "L=1", "J1": J1, "J2": J2, "reps": reps, "ansatz": "seokhun"}
+    save_vqd_results_to_pickle(res, "L1_seokhun_vqd_energies", results_dir, lattice_params)
+
+    gs = res["states"][0]
+    save_spin_correlations_to_pickle(gs, pos, edges, "L1_seokhun_spin_correlations", results_dir, lattice_params)
+
+    Sq = spin_structure_factor(gs, pos, qvec=(np.pi, np.pi))
+    sq_filepath = os.path.join(results_dir, "L1_seokhun_structure_factor.pkl")
+    sq_data = {
+        "structure_factor": Sq,
+        "q_vector": (np.pi, np.pi),
+        "lattice_params": lattice_params,
+    }
+    with open(sq_filepath, 'wb') as f:
+        pickle.dump(sq_data, f)
+    print(f"Saved structure factor to: {sq_filepath}")
+
+    print(f"L=1 seokhun results saved to: {results_dir}")
+    return res, results_dir
+
+
+def run_and_save_demo_L1_seokhun_SLSQP(J1=1.0, J2=0.3, reps=2, results_dir=None):
+    """Run L=1 demo using build_ansatz and save results"""
+    if results_dir is None:
+        results_dir = setup_results_directory()
+
+    print("\n" + "="*60)
+    print(f"Running L=1 demo (seokhun ansatz) with J1={J1}, J2={J2}, reps={reps}")
+    print("="*60 + "\n")
+
+    # Get L=1 lattice
+    pos, edges = pos1, E1
+    nn_edges = edges
+    nnn_edges, _ = find_NNN_pairs(edges)
+    
+    # Define mixer layers and pairs for L=1
+    # mixer_layers = [[(0,1), (5,6)],
+    #                 [(0,3), (2,4)],
+    #                 [(1,2), (6,7)],
+    #                 [(3,5), (4,7)]]
+    mixer_layers = []
+    pairs = [(0,1), (2,4), (3,5), (6,7)]
+    H = build_J1J2_spin_pauli(pos, edges, J1=J1, J2=J2)
+    
+    # VQE 설정 및 실행
+    for r in range(3):
+        opt = SLSQP(maxiter=500)   
+        ans = build_ansatz(p_layers=reps,
+                        n=len(pos),
+                        nn_edges=nn_edges,
+                        nnn_edges=nnn_edges,
+                        mixer_layers=mixer_layers,
+                        pairs=pairs)                                         # 옵티마이저
+        vqe = VQE(EstimatorV1(), ans, opt)                # VQE 인스턴스
+        res = vqe.compute_minimum_eigenvalue(operator=H)                    # 최소 고유치 추정
+        energy = float(np.real(res.eigenvalue))
+        print(f"Energy: {energy}")      
+
+
+#########################################
+# Main execution functions              #
+#########################################
 
 # Main execution block
 if __name__ == "__main__":

@@ -1884,8 +1884,43 @@ def run_and_save_demo_L1_seokhun_SLSQP(J1=1.0, J2=0.3, reps=5, results_dir=None)
         vqe = VQE(EstimatorV1(), ans, opt)                # VQE 인스턴스
         res = vqe.compute_minimum_eigenvalue(operator=H)                    # 최소 고유치 추정
         energy = float(np.real(res.eigenvalue))
-        print(f"Energy: {energy}")      
+        print(f"Energy: {energy}")
 
+def run_and_save_demo_L2_seokhun_SLSQP(J1=1.0, J2=0.3, reps=5, results_dir=None):
+    """Run L=2 demo using build_ansatz and save results"""
+    if results_dir is None:
+        results_dir = setup_results_directory()
+
+    print("\n" + "="*60)
+    print(f"Running L=2 demo (seokhun ansatz) with J1={J1}, J2={J2}, reps={reps}")
+    print("="*60 + "\n")
+
+    # Get L=2 lattice
+    pos, edges = pos2, E2
+    nn_edges = edges
+    nnn_edges, _ = find_NNN_pairs(edges)
+    
+    # Define mixer layers and pairs for L=2
+    mixer_layers = [[(0,1), (2,3), (4,7), (5,8), (9,10), (11,12)],
+                    [(0,3), (1,4), (2,5), (6,9), (7,10), (8,11)],
+                    [(3,6), (4,7), (5,8), (9,12)]]
+
+    pairs = [(0,1), (2,3), (4,7), (5,8), (9,10), (11,12)]  # L=2 singlet pairs
+    H, _ = build_J1J2_spin_pauli(pos, edges, J1=J1, J2=J2)
+    
+    # VQE 설정 및 실행
+    for r in range(3):
+        opt = SLSQP(maxiter=500)   
+        ans = build_ansatz(p_layers=reps,
+                        n=len(pos),
+                        nn_edges=nn_edges,
+                        nnn_edges=nnn_edges,
+                        mixer_layers=mixer_layers,
+                        pairs=pairs)
+        vqe = VQE(EstimatorV1(), ans, opt)
+        res = vqe.compute_minimum_eigenvalue(operator=H)
+        energy = float(np.real(res.eigenvalue))
+        print(f"Energy: {energy}")
 
 #########################################
 # Main execution functions              #

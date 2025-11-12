@@ -367,13 +367,24 @@ def build_ansatz(
     params = ParameterVector('θ', p_layers*num)                              # 전체 파라미터 벡터
     qc = QuantumCircuit(n); t = 0                                            # 본체 회로 및 인덱스
     for p in range(p_layers):
-        θ0 = params[t]; t += 1                                               # mixer용 θ
-        for (i, j) in mixer_edges_for_layer(p): heis_pair(qc, θ0, i, j)      # mixer 블록
-        for (i, j) in nn_edges:                                              # 모든 NN 에지
-            θe = params[t]; t += 1; heis_pair(qc, θe, i, j)
-        for (i, j) in nnn_edges:                                             # 모든 NNN(대각)
-            θe2 = params[t]; t += 1; heis_pair(qc, θe2, i, j)
-        qc.barrier()                                                         # 레이어 구분
+        θ0 = params[t]; t += 1
+
+        # (1) 첫 번째 레이어(p=0)는 mixer 생략
+        if p > 0:
+            for (i, j) in mixer_edges_for_layer(p):
+                heis_pair(qc, θ0, i, j)
+
+        # (2) NN edge
+        for (i, j) in nn_edges:
+            θe = params[t]; t += 1
+            heis_pair(qc, θe, i, j)
+
+        # (3) NNN edge
+        for (i, j) in nnn_edges:
+            θe2 = params[t]; t += 1
+            heis_pair(qc, θe2, i, j)
+
+        qc.barrier()                                                       # 레이어 구분
 
     return init.compose(qc)  
 

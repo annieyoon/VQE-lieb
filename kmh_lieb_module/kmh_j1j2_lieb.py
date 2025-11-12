@@ -1849,7 +1849,7 @@ def run_and_save_demo_L1_seokhun(J1=1.0, J2=0.3, reps=2, results_dir=None):
     return res, results_dir
 
 
-def run_and_save_demo_L1_seokhun_SLSQP(J1=1.0, J2=0.3, reps=2, results_dir=None):
+def run_and_save_demo_L1_seokhun_SLSQP(J1=1.0, J2=0.3, reps=5, results_dir=None):
     """Run L=1 demo using build_ansatz and save results"""
     if results_dir is None:
         results_dir = setup_results_directory()
@@ -1864,13 +1864,13 @@ def run_and_save_demo_L1_seokhun_SLSQP(J1=1.0, J2=0.3, reps=2, results_dir=None)
     nnn_edges, _ = find_NNN_pairs(edges)
     
     # Define mixer layers and pairs for L=1
-    # mixer_layers = [[(0,1), (5,6)],
-    #                 [(0,3), (2,4)],
-    #                 [(1,2), (6,7)],
-    #                 [(3,5), (4,7)]]
-    mixer_layers = []
+    mixer_layers = [[(0,1), (5,6)],
+                    [(0,3), (2,4)],
+                    [(1,2), (6,7)],
+                    [(3,5), (4,7)]]
+
     pairs = [(0,1), (2,4), (3,5), (6,7)]
-    H = build_J1J2_spin_pauli(pos, edges, J1=J1, J2=J2)
+    H, _ = build_J1J2_spin_pauli(pos, edges, J1=J1, J2=J2)
     
     # VQE 설정 및 실행
     for r in range(3):

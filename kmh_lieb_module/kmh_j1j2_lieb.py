@@ -13,9 +13,20 @@ import networkx as nx
 import os
 from datetime import datetime
 from qiskit_algorithms.minimum_eigensolvers import VQE
-from qiskit_algorithms.optimizers import SLSQP
-from qiskit.primitives import Estimator as EstimatorV1
+from qiskit_algorithms import VQD
+from qiskit_algorithms.optimizers import SLSQP, COBYLA
+#from qiskit.primitives import Estimator as EstimatorV1
+#from qiskit.primitives import Sampler as SamplerV1
+
+from qiskit.primitives import StatevectorSampler, StatevectorEstimator
+from qiskit_algorithms.state_fidelities import ComputeUncompute
+
+
 import pickle
+
+
+
+
 
 
 #####################################################
@@ -321,56 +332,104 @@ def split_J_channels(pos, edges):
 #######################################
 #      Build Ansatz (seokhun ver)     #
 #######################################
-# ---------- Ansatz (Init from specified pairs) ----------
+
+# ---------- Helper: Build singlet initialization circuit ----------
+def build_singlet_init(n, pairs):
+    """
+    Build initialization circuit with singlet pairs.
+
+    Parameters:
+    -----------
+    n : int
+        Number of qubits
+    pairs : list of tuples
+        List of qubit pairs to initialize as singlets: [(i,j), ...]
+
+    Returns:
+    --------
+    QuantumCircuit with singlet initialization
+    """
+    def _prep_singlet_subcircuit():
+        """2큐빗 singlet 준비 서킷: (|01> - |10>)/√2"""
+        qc = QuantumCircuit(2, name="prep_singlet")
+        qc.h(0)       # |0⟩ → (|0⟩+|1⟩)/√2
+        qc.cx(0,1)    # (|00⟩+|11⟩)/√2 (Bell state)
+        qc.x(1)       # (|01⟩+|10⟩)/√2
+        qc.z(0)       # (|01⟩-|10⟩)/√2 (singlet!)
+        return qc
+
+    init = QuantumCircuit(n, name=f"Init(singlet)")
+    sing = _prep_singlet_subcircuit()
+    for (i, j) in pairs:
+        init = init.compose(sing, qubits=[i, j])
+    init.barrier()
+    return init
+
+
+# ---------- Ansatz (Parametric part only) ----------
 def build_ansatz(
     p_layers, # = depth
     n, # = num of qubits
     nn_edges, # = list of NN edges
     nnn_edges, # = list of NNN edges
     mixer_layers,          # [[...], [...], ...]
-    pairs,                # [(i,j), ...] — singlet
+    pairs=None,           # [(i,j), ...] — singlet (optional, for compatibility)
+    return_init=False,    # If True, return (parametric_circuit, init_circuit)
 ):
-    """요청된 ansatz 유형과 층수로 파라메트릭 회로 구축"""
+    """
+    파라메트릭 회로만 구축 (초기화 회로는 별도)
+
+    Parameters:
+    -----------
+    p_layers : int
+        Ansatz depth (number of layers)
+    n : int
+        Number of qubits
+    nn_edges : list
+        Nearest-neighbor edges
+    nnn_edges : list
+        Next-nearest-neighbor edges
+    mixer_layers : list
+        Mixer layer configuration
+    pairs : list, optional
+        Singlet pairs for initialization (only used if return_init=True)
+    return_init : bool
+        If True, return (parametric_circuit, init_circuit) tuple
+        If False, return only parametric_circuit (default)
+
+    Returns:
+    --------
+    QuantumCircuit (parametric only) or tuple (parametric, init)
+    """
     def mixer_edges_for_layer(layer_index):
         """해당 레이어에서 사용할 mixer 에지 집합 리턴"""
-        if not mixer_layers: return []                                          # 없으면 빈 리스트
+        if not mixer_layers: return []
         first = mixer_layers[0]
-        if isinstance(first, tuple):  return mixer_layers                        # (호환 잔재) tuple일 때
-        elif isinstance(first, list): return mixer_layers[layer_index % len(mixer_layers)]  # 라운드-로빈
+        if isinstance(first, tuple):  return mixer_layers
+        elif isinstance(first, list): return mixer_layers[layer_index % len(mixer_layers)]
         else: raise ValueError("mixer_layers 형식 오류")
-
-        # ---------- Init subcircuits ----------
-    def _prep_singlet_subcircuit():
-        """2큐빗 singlet 준비 서킷: (|01> - |10>)/√2"""
-        qc = QuantumCircuit(2, name="prep_singlet")                                 # 2큐빗 회로
-        vec = np.zeros(4, dtype=complex)                                            # 상태 벡터 4원소
-        vec[1] = 1/np.sqrt(2)   # |01>                                              # |01> 성분
-        vec[2] = -1/np.sqrt(2)  # |10>                                              # |10> 성분(마이너스)
-        qc.initialize(vec, [0, 1])                                                  # 초기화
-        return qc
-
-    #---- Init: dimers는 singlet로, singletons는 |0> 유지 ----
-    init = QuantumCircuit(n, name=f"Init(per edge)") # 0. 초기화 회로
-    sing = _prep_singlet_subcircuit() # 1. singlet 준비
-    for (i, j) in pairs:
-        init = init.compose(sing, qubits=[i, j])  # 1을 각 pair에 위치시키기 
-    init.barrier()
 
     # ---- Heisenberg pair gate ----
     def heis_pair(qc, theta, i, j):
         """한 쌍(i,j)에 RXX/YY/ZZ(2θ) 적용: XX+YY+ZZ의 Trotter식 한 블록"""
         qc.rxx(2*theta, i, j); qc.ryy(2*theta, i, j); qc.rzz(2*theta, i, j)
 
-    # ---- Body ----
-    # mixer 1개 + NN 각 에지 + NNN 각 에지 → 층마다 파라미터
-    num = 1 + len(nn_edges) + len(nnn_edges)                                 # 층당 파라미터 개수
-    params = ParameterVector('θ', p_layers*num)                              # 전체 파라미터 벡터
-    qc = QuantumCircuit(n); t = 0                                            # 본체 회로 및 인덱스
-    for p in range(p_layers):
-        θ0 = params[t]; t += 1
+    # ---- Parametric Body ----
+    # Calculate number of parameters:
+    # - First layer (p=0): no mixer, only NN + NNN
+    # - Other layers (p>0): mixer + NN + NNN
+    num_first_layer = len(nn_edges) + len(nnn_edges)
+    num_other_layers = 1 + len(nn_edges) + len(nnn_edges)
+    total_params = num_first_layer + (p_layers - 1) * num_other_layers
 
-        # (1) 첫 번째 레이어(p=0)는 mixer 생략
+    params = ParameterVector('θ', total_params)
+    qc = QuantumCircuit(n, name="Ansatz(parametric)")
+    t = 0
+
+    for p in range(p_layers):
+        # (1) Mixer (skip for first layer p=0)
         if p > 0:
+            θ0 = params[t]; t += 1
             for (i, j) in mixer_edges_for_layer(p):
                 heis_pair(qc, θ0, i, j)
 
@@ -384,9 +443,16 @@ def build_ansatz(
             θe2 = params[t]; t += 1
             heis_pair(qc, θe2, i, j)
 
-        qc.barrier()                                                       # 레이어 구분
+        qc.barrier()
 
-    return init.compose(qc)  
+    # Return based on flag
+    if return_init:
+        if pairs is None:
+            raise ValueError("pairs must be provided when return_init=True")
+        init = build_singlet_init(n, pairs)
+        return qc, init
+    else:
+        return qc
 
 
 #######################################
@@ -1882,20 +1948,62 @@ def run_and_save_demo_L1_seokhun_SLSQP(J1=1.0, J2=0.3, reps=5, results_dir=None)
 
     pairs = custom_vbs_pairing('L=1')  # L=1 singlet pairs
     H, _ = build_J1J2_spin_pauli(pos, edges, J1=J1, J2=J2)
-    
-    # VQE 설정 및 실행
+
+    # Build ansatz (parametric only) and initialization circuit
+    ans_parametric, init_circuit = build_ansatz(
+        p_layers=reps,
+        n=len(pos),
+        nn_edges=nn_edges,
+        nnn_edges=nnn_edges,
+        mixer_layers=mixer_layers,
+        pairs=pairs,
+        return_init=True  # Get both parametric and init circuits
+    )
+
+    # Combine init + parametric for VQD
+    ans_full = init_circuit.compose(ans_parametric)
+
+    # VQD 설정 및 실행
+    estimator = StatevectorEstimator(seed=42)
+    sampler = StatevectorSampler(seed=42)
+    fidelity = ComputeUncompute(sampler)
+
     for r in range(3):
-        opt = SLSQP(maxiter=500)   
-        ans = build_ansatz(p_layers=reps,
-                        n=len(pos),
-                        nn_edges=nn_edges,
-                        nnn_edges=nnn_edges,
-                        mixer_layers=mixer_layers,
-                        pairs=pairs)                                         # 옵티마이저
-        vqe = VQE(EstimatorV1(), ans, opt)                # VQE 인스턴스
-        res = vqe.compute_minimum_eigenvalue(operator=H)                    # 최소 고유치 추정
-        energy = float(np.real(res.eigenvalue))
-        print(f"Energy: {energy}")
+        opt = COBYLA(maxiter=1000)
+        vqd = VQD(estimator, fidelity, ans_full, opt, k=3)
+        res = vqd.compute_eigenvalues(operator=H)
+        energy = res.eigenvalues
+        print(f"Run {r+1}/3 - Energies: {energy}")
+
+    ###############################
+    # 저장
+    ###############################
+
+    lattice_params = {"lattice": "L=1", "J1": J1, "J2": J2, "reps": reps}
+    save_vqd_results_to_pickle(res, "L1_vqd_energies", results_dir, lattice_params)
+
+    # Save spin correlations
+    gs = res["states"][0]
+    save_spin_correlations_to_pickle(gs, pos1, E1, "L1_spin_correlations", results_dir, lattice_params)
+
+    # Calculate and save structure factor
+    Sq = spin_structure_factor(gs, pos1, qvec=(np.pi, np.pi))
+    sq_filepath = os.path.join(results_dir, "L1_structure_factor.pkl")
+    sq_data = {
+        "structure_factor": Sq,
+        "q_vector": (np.pi, np.pi),
+        "lattice_params": lattice_params,
+    }
+    with open(sq_filepath, 'wb') as f:
+        pickle.dump(sq_data, f)
+    print(f"Saved structure factor to: {sq_filepath}")
+
+    print("\n" + "="*60)
+    print(f"L=1 results saved to: {results_dir}")
+    print("="*60 + "\n")
+
+    return res, results_dir
+
 
 def run_and_save_demo_L2_seokhun_SLSQP(J1=1.0, J2=0.3, reps=5, results_dir=None):
     """Run L=2 demo using build_ansatz and save results"""
@@ -1918,20 +2026,29 @@ def run_and_save_demo_L2_seokhun_SLSQP(J1=1.0, J2=0.3, reps=5, results_dir=None)
 
     pairs = custom_vbs_pairing('L=2')  # L=2 singlet pairs
     H, _ = build_J1J2_spin_pauli(pos, edges, J1=J1, J2=J2)
-    
+
+    # Build ansatz (parametric only) and initialization circuit
+    ans_parametric, init_circuit = build_ansatz(
+        p_layers=reps,
+        n=len(pos),
+        nn_edges=nn_edges,
+        nnn_edges=nnn_edges,
+        mixer_layers=mixer_layers,
+        pairs=pairs,
+        return_init=True
+    )
+
+    # Combine init + parametric for VQE
+    ans_full = init_circuit.compose(ans_parametric)
+
     # VQE 설정 및 실행
+    estimator = StatevectorEstimator(seed=42)
     for r in range(3):
-        opt = SLSQP(maxiter=500)   
-        ans = build_ansatz(p_layers=reps,
-                        n=len(pos),
-                        nn_edges=nn_edges,
-                        nnn_edges=nnn_edges,
-                        mixer_layers=mixer_layers,
-                        pairs=pairs)
-        vqe = VQE(EstimatorV1(), ans, opt)
+        opt = SLSQP(maxiter=5000)
+        vqe = VQE(estimator, ans_full, opt)
         res = vqe.compute_minimum_eigenvalue(operator=H)
         energy = float(np.real(res.eigenvalue))
-        print(f"Energy: {energy}")
+        print(f"Run {r+1}/3 - Energy: {energy}")
 
 #########################################
 # Main execution functions              #

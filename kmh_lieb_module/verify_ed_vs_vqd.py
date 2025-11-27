@@ -1,0 +1,151 @@
+"""
+ED vs VQD 검증 스크립트
+ED (Exact Diagonalization)와 VQD (Variational Quantum Deflation) 결과를 비교합니다.
+"""
+
+from kmh_j1j2_lieb import *
+import numpy as np
+
+def compare_ed_vqd_L1(J1=1.0, J2=0.3, reps=3):
+    """
+    L=1 격자에서 ED와 VQD 결과를 비교합니다.
+    
+    Parameters:
+    -----------
+    J1 : float
+        Nearest-neighbor coupling
+    J2 : float
+        Next-nearest-neighbor coupling
+    reps : int
+        VQD ansatz depth
+    """
+    print("="*70)
+    print(f"ED vs VQD Comparison for L=1 Lattice")
+    print(f"Parameters: J1={J1}, J2={J2}, reps={reps}")
+    print("="*70)
+    
+    # ========== 1. Hamiltonian 생성 ==========
+    print("\n[1] Building Hamiltonian...")
+    pos, edges = pos1, E1
+    H_spin, _ = build_J1J2_spin_pauli(pos, edges, J1=J1, J2=J2)
+    print(f"    Number of qubits: {H_spin.num_qubits}")
+    print(f"    Number of Pauli terms: {len(H_spin)}")
+    
+    # ========== 2. ED 실행 ==========
+    print("\n[2] Running Exact Diagonalization (ED)...")
+    ed_results = ED_energy(H_spin)
+    E0_ED = ed_results['energies'][0]
+    E1_ED = ed_results['energies'][1]
+    E2_ED = ed_results['energies'][2]
+    
+    print(f"    E0 (ED) = {E0_ED:.8f}")
+    print(f"    E1 (ED) = {E1_ED:.8f}")
+    print(f"    E2 (ED) = {E2_ED:.8f}")
+    print(f"    Gap (E1-E0) = {E1_ED - E0_ED:.8f}")
+    
+    # ========== 3. VQD 실행 (Qiskit VQD with build_ansatz) ==========
+    print("\n[3] Running VQD (Qiskit VQD with build_ansatz)...")
+
+    nn_edges = edges
+    nnn_edges, _ = find_NNN_pairs(edges)
+
+    # Define mixer layers and pairs for L=1
+    mixer_layers = [[(0,1), (5,6)],
+                    [(0,3), (2,4)],
+                    [(1,2), (6,7)],
+                    [(3,5), (4,7)]]
+
+    pairs = custom_vbs_pairing('L=1')
+
+    # Build ansatz - get both parametric and init circuits
+    ans_parametric, init_circuit = build_ansatz(
+        p_layers=reps,
+        n=len(pos),
+        nn_edges=nn_edges,
+        nnn_edges=nnn_edges,
+        mixer_layers=mixer_layers,
+        pairs=pairs,
+        return_init=True  # Get both circuits
+    )
+
+    # Combine init + parametric
+    ans = init_circuit.compose(ans_parametric)
+
+    # VQD 설정
+    estimator = StatevectorEstimator(seed=42)
+    sampler = StatevectorSampler(seed=42)
+    fidelity = ComputeUncompute(sampler)
+    opt = COBYLA(maxiter=2000)  # Increased iterations
+
+    # VQD 실행 (k=3 for 3 eigenvalues)
+    # Use higher beta for better deflation
+    vqd = VQD(estimator, fidelity, ans, opt, k=3, betas=[50.0, 50.0])
+    vqd_result = vqd.compute_eigenvalues(operator=H_spin)
+
+    E0_VQD = float(np.real(vqd_result.eigenvalues[0]))
+    E1_VQD = float(np.real(vqd_result.eigenvalues[1]))
+    E2_VQD = float(np.real(vqd_result.eigenvalues[2]))
+    
+    print(f"    E0 (VQD) = {E0_VQD:.8f}")
+    print(f"    E1 (VQD) = {E1_VQD:.8f}")
+    print(f"    E2 (VQD) = {E2_VQD:.8f}")
+    print(f"    Gap (E1-E0) = {E1_VQD - E0_VQD:.8f}")
+    
+    # ========== 4. 비교 결과 ==========
+    print("\n" + "="*70)
+    print("COMPARISON RESULTS")
+    print("="*70)
+    
+    diff_E0 = abs(E0_ED - E0_VQD)
+    diff_E1 = abs(E1_ED - E1_VQD)
+    diff_E2 = abs(E2_ED - E2_VQD)
+    
+    print(f"\nEnergy Level 0 (Ground State):")
+    print(f"  ED:  {E0_ED:.8f}")
+    print(f"  VQD: {E0_VQD:.8f}")
+    print(f"  |Difference|: {diff_E0:.8f}")
+    print(f"  Relative error: {diff_E0/abs(E0_ED)*100:.4f}%")
+    
+    print(f"\nEnergy Level 1 (1st Excited):")
+    print(f"  ED:  {E1_ED:.8f}")
+    print(f"  VQD: {E1_VQD:.8f}")
+    print(f"  |Difference|: {diff_E1:.8f}")
+    print(f"  Relative error: {diff_E1/abs(E1_ED)*100:.4f}%")
+    
+    print(f"\nEnergy Level 2 (2nd Excited):")
+    print(f"  ED:  {E2_ED:.8f}")
+    print(f"  VQD: {E2_VQD:.8f}")
+    print(f"  |Difference|: {diff_E2:.8f}")
+    print(f"  Relative error: {diff_E2/abs(E2_ED)*100:.4f}%")
+    
+    # ========== 5. 판정 ==========
+    print("\n" + "="*70)
+    print("VERDICT")
+    print("="*70)
+    
+    tolerance = 1e-3  # 0.1% tolerance
+    
+    if diff_E0 < tolerance and diff_E1 < tolerance and diff_E2 < tolerance:
+        print("✅ PASS: VQD results match ED within tolerance!")
+    else:
+        print("❌ FAIL: VQD results differ from ED significantly.")
+        if diff_E0 >= tolerance:
+            print(f"   - E0 difference ({diff_E0:.6f}) exceeds tolerance ({tolerance})")
+        if diff_E1 >= tolerance:
+            print(f"   - E1 difference ({diff_E1:.6f}) exceeds tolerance ({tolerance})")
+        if diff_E2 >= tolerance:
+            print(f"   - E2 difference ({diff_E2:.6f}) exceeds tolerance ({tolerance})")
+    
+    print("="*70)
+    
+    return {
+        'ED': {'E0': E0_ED, 'E1': E1_ED, 'E2': E2_ED},
+        'VQD': {'E0': E0_VQD, 'E1': E1_VQD, 'E2': E2_VQD},
+        'diff': {'E0': diff_E0, 'E1': diff_E1, 'E2': diff_E2}
+    }
+
+
+if __name__ == "__main__":
+    # Test with default parameters
+    results = compare_ed_vqd_L1(J1=1.0, J2=0.3, reps=3)
+

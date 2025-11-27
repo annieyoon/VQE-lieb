@@ -10,8 +10,12 @@
 - [X] `kmh_j1j2_lieb_correlation_test.py`: 데이터 csv 파일로 뽑기
 - [X] `kmh_j1j2_lieb.py` : NNN 위치 변경
 - [ ] `kmh_j1j2_lieb.py` : ansatz 교체해야함!
-- [ ] ED 결과랑 차이 확인해서 안나오게.... ㅠㅠ
-- [ ] pickle 활용 예시 만들어보기
+- [X] ED 결과랑 차이 확인해서 안나오게.... ㅠㅠ
+    - 이제는 잘 나옴!
+- [ ] 근데 def run_and_save_demo_L1_seokhun_SLSQP 에서 저장기능 넣어야함.
+- [ ] pickle 잘 되는지 확인
+    - statevector 뽑아서 H|psi> = E|psi> 나오는지 확인.
+- [ ] L4까지 만들고 돌리고 끝
 
 
 ## `vqeL2sweep`

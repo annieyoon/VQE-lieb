@@ -3,13 +3,17 @@ ED vs VQD 검증 스크립트
 ED (Exact Diagonalization)와 VQD (Variational Quantum Deflation) 결과를 비교합니다.
 """
 
-from kmh_j1j2_lieb import *
+from kmh_j1j2_lieb_minimal import *
 import numpy as np
+import pickle
+import os
+import csv
+from datetime import datetime
 
-def compare_ed_vqd_L1(J1=1.0, J2=0.3, reps=3):
+def compare_ed_vqd_L1(J1=1.0, J2=0.3, reps=3, save_results=True, results_dir=None):
     """
     L=1 격자에서 ED와 VQD 결과를 비교합니다.
-    
+
     Parameters:
     -----------
     J1 : float
@@ -18,7 +22,20 @@ def compare_ed_vqd_L1(J1=1.0, J2=0.3, reps=3):
         Next-nearest-neighbor coupling
     reps : int
         VQD ansatz depth
+    save_results : bool
+        Whether to save results to file
+    results_dir : str, optional
+        Directory to save results (default: ./results)
     """
+    # Create results directory
+    if save_results:
+        if results_dir is None:
+            results_dir = os.path.join(os.path.dirname(__file__), 'results')
+        os.makedirs(results_dir, exist_ok=True)
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        save_path_pkl = os.path.join(results_dir, f"ed_vqd_comparison_{timestamp}.pkl")
+        save_path_csv = os.path.join(results_dir, f"ed_vqd_comparison_{timestamp}.csv")
+        save_path_txt = os.path.join(results_dir, f"ed_vqd_comparison_{timestamp}.txt")
     print("="*70)
     print(f"ED vs VQD Comparison for L=1 Lattice")
     print(f"Parameters: J1={J1}, J2={J2}, reps={reps}")
@@ -137,15 +154,91 @@ def compare_ed_vqd_L1(J1=1.0, J2=0.3, reps=3):
             print(f"   - E2 difference ({diff_E2:.6f}) exceeds tolerance ({tolerance})")
     
     print("="*70)
-    
-    return {
+
+    # Prepare results dictionary
+    results = {
+        'parameters': {'J1': J1, 'J2': J2, 'reps': reps},
         'ED': {'E0': E0_ED, 'E1': E1_ED, 'E2': E2_ED},
-        'VQD': {'E0': E0_VQD, 'E1': E1_VQD, 'E2': E2_VQD},
-        'diff': {'E0': diff_E0, 'E1': diff_E1, 'E2': diff_E2}
+        'VQD': {
+            'E0': E0_VQD,
+            'E1': E1_VQD,
+            'E2': E2_VQD,
+            'eigenvalues': vqd_result.eigenvalues,
+            'optimal_parameters': vqd_result.optimal_parameters,
+            'optimal_points': vqd_result.optimal_points,
+            'optimal_values': vqd_result.optimal_values,
+        },
+        'diff': {'E0': diff_E0, 'E1': diff_E1, 'E2': diff_E2},
+        'pass': diff_E0 < tolerance and diff_E1 < tolerance and diff_E2 < tolerance,
     }
+
+    # Save results
+    if save_results:
+        # Save as pickle
+        with open(save_path_pkl, 'wb') as f:
+            pickle.dump(results, f)
+
+        # Save as CSV
+        with open(save_path_csv, 'w', newline='') as f:
+            writer = csv.writer(f)
+            writer.writerow(['Parameter', 'Value'])
+            writer.writerow(['J1', J1])
+            writer.writerow(['J2', J2])
+            writer.writerow(['reps', reps])
+            writer.writerow([])
+            writer.writerow(['Energy Level', 'ED', 'VQD', 'Difference', 'Relative Error (%)'])
+            writer.writerow(['E0 (Ground)', f'{E0_ED:.8f}', f'{E0_VQD:.8f}', f'{diff_E0:.8f}', f'{diff_E0/abs(E0_ED)*100:.4f}'])
+            writer.writerow(['E1 (1st Excited)', f'{E1_ED:.8f}', f'{E1_VQD:.8f}', f'{diff_E1:.8f}', f'{diff_E1/abs(E1_ED)*100:.4f}'])
+            writer.writerow(['E2 (2nd Excited)', f'{E2_ED:.8f}', f'{E2_VQD:.8f}', f'{diff_E2:.8f}', f'{diff_E2/abs(E2_ED)*100:.4f}'])
+            writer.writerow([])
+            writer.writerow(['Pass/Fail', 'PASS' if results['pass'] else 'FAIL'])
+
+        # Save as TXT (human-readable)
+        with open(save_path_txt, 'w') as f:
+            f.write("="*70 + "\n")
+            f.write("ED vs VQD Comparison Results\n")
+            f.write("="*70 + "\n\n")
+            f.write(f"Parameters:\n")
+            f.write(f"  J1 = {J1}\n")
+            f.write(f"  J2 = {J2}\n")
+            f.write(f"  reps = {reps}\n\n")
+            f.write("="*70 + "\n")
+            f.write("Energy Comparison\n")
+            f.write("="*70 + "\n\n")
+            f.write(f"Ground State (E0):\n")
+            f.write(f"  ED:  {E0_ED:.8f}\n")
+            f.write(f"  VQD: {E0_VQD:.8f}\n")
+            f.write(f"  Difference: {diff_E0:.8f}\n")
+            f.write(f"  Relative Error: {diff_E0/abs(E0_ED)*100:.4f}%\n\n")
+            f.write(f"1st Excited State (E1):\n")
+            f.write(f"  ED:  {E1_ED:.8f}\n")
+            f.write(f"  VQD: {E1_VQD:.8f}\n")
+            f.write(f"  Difference: {diff_E1:.8f}\n")
+            f.write(f"  Relative Error: {diff_E1/abs(E1_ED)*100:.4f}%\n\n")
+            f.write(f"2nd Excited State (E2):\n")
+            f.write(f"  ED:  {E2_ED:.8f}\n")
+            f.write(f"  VQD: {E2_VQD:.8f}\n")
+            f.write(f"  Difference: {diff_E2:.8f}\n")
+            f.write(f"  Relative Error: {diff_E2/abs(E2_ED)*100:.4f}%\n\n")
+            f.write("="*70 + "\n")
+            f.write(f"Verdict: {'PASS' if results['pass'] else 'FAIL'}\n")
+            f.write("="*70 + "\n")
+
+        print(f"\n✅ Results saved:")
+        print(f"   - Pickle: {save_path_pkl}")
+        print(f"   - CSV:    {save_path_csv}")
+        print(f"   - TXT:    {save_path_txt}")
+
+    return results, (save_path_pkl, save_path_csv, save_path_txt) if save_results else None
 
 
 if __name__ == "__main__":
     # Test with default parameters
-    results = compare_ed_vqd_L1(J1=1.0, J2=0.3, reps=3)
+    results, save_paths = compare_ed_vqd_L1(J1=1.0, J2=0.3, reps=3, save_results=True)
+
+    if save_paths:
+        print(f"\n📁 Results saved to:")
+        print(f"   - {save_paths[0]}")
+        print(f"   - {save_paths[1]}")
+        print(f"   - {save_paths[2]}")
 

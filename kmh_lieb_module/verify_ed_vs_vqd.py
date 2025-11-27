@@ -9,6 +9,8 @@ import pickle
 import os
 import csv
 from datetime import datetime
+from multiprocessing import Pool, cpu_count
+from functools import partial
 
 def get_lattice_config(lattice_size):
     """
@@ -36,7 +38,7 @@ def get_lattice_config(lattice_size):
         mixer_layers = [[(0,1), (2,3), (8,9), (10,11)],
                     [(1,2), (3,4), (9,10), (11,12)],
                     [(0,5), (2,6), (4,7)],
-                    [(5,8), (6,10), (7,12)]] 
+                    [(5,8), (6,10), (7,12)]]
         pairs = custom_vbs_pairing('L=2')
 
     elif lattice_size == 'L=4':
@@ -53,9 +55,99 @@ def get_lattice_config(lattice_size):
 
     return pos, edges, mixer_layers, pairs
 
-def compare_ed_vqd(lattice_size='L=1', J1=1.0, J2=0.3, reps=10, maxiter=5000, save_results=True, results_dir=None):
+
+def run_vqd_single_level(seed, level, H_spin, ans, maxiter, fidelity, prev_results, beta=50.0, initial_point=None):
+    """
+    Run VQD for a single level with a single seed.
+
+    Parameters:
+    -----------
+    seed : int
+        Random seed for this run
+    level : int
+        Energy level (0 for ground state, 1 for first excited, etc.)
+    H_spin : SparsePauliOp
+        Hamiltonian operator
+    ans : QuantumCircuit
+        Ansatz circuit
+    maxiter : int
+        Maximum iterations
+    fidelity : ComputeUncompute
+        Fidelity calculator for deflation
+    prev_results : list of dict
+        Previous level results (each with 'params' and 'circuit')
+    beta : float
+        Deflation strength parameter
+    initial_point : array-like, optional
+        Initial parameter values
+
+    Returns:
+    --------
+    dict : {'energy': float, 'params': array, 'seed': int, 'level': int}
+    """
+    from qiskit_algorithms.optimizers import COBYLA
+    from qiskit_algorithms.minimum_eigensolvers import VQE
+    from qiskit.primitives import StatevectorEstimator
+
+    estimator = StatevectorEstimator(seed=seed)
+    opt = COBYLA(maxiter=maxiter)
+
+    if level == 0:
+        # Ground state - standard VQE
+        vqe = VQE(estimator, ans, opt, initial_point=initial_point)
+        result = vqe.compute_minimum_eigenvalue(operator=H_spin)
+        energy = float(np.real(result.eigenvalue))
+        params = result.optimal_point
+    else:
+        # Excited state - VQE with deflation
+        # Create deflation cost function
+        def cost_func(params_input):
+            # Bind parameters to ansatz
+            bound_circuit = ans.assign_parameters(params_input)
+
+            # Compute energy
+            job = estimator.run([(bound_circuit, H_spin)])
+            energy_val = np.real(job.result()[0].data.evs)
+
+            # Add deflation penalty for all previous states
+            penalty = 0.0
+            for prev_result in prev_results:
+                prev_circuit = prev_result['circuit']
+                job = fidelity.run(bound_circuit, prev_circuit)
+                overlap = job.result().fidelities[0]
+                penalty += beta * overlap
+
+            return energy_val + penalty
+
+        # Use scipy optimizer
+        from scipy.optimize import minimize
+
+        # Initialize parameters
+        if initial_point is None:
+            initial_point = np.random.random(ans.num_parameters) * 2 * np.pi
+
+        # Optimize
+        result_scipy = minimize(cost_func, initial_point, method='COBYLA',
+                               options={'maxiter': maxiter})
+
+        # Get final energy (without penalty)
+        bound_circuit = ans.assign_parameters(result_scipy.x)
+        job = estimator.run([(bound_circuit, H_spin)])
+        energy = float(np.real(job.result()[0].data.evs))
+        params = result_scipy.x
+
+    return {
+        'energy': energy,
+        'params': params,
+        'seed': seed,
+        'level': level
+    }
+
+def compare_ed_vqd(lattice_size='L=1', J1=1.0, J2=0.3, reps=10, maxiter=5000, save_results=True, results_dir=None,
+                   num_seeds=4, num_processes=None):
     """
     ED와 VQD 결과를 비교합니다 (L=1, L=2, L=4 지원).
+    각 level에서 여러 initial seed로 병렬 실행하여 가장 낮은 에너지를 선택합니다.
 
     Parameters:
     -----------
@@ -73,6 +165,10 @@ def compare_ed_vqd(lattice_size='L=1', J1=1.0, J2=0.3, reps=10, maxiter=5000, sa
         Whether to save results to file
     results_dir : str, optional
         Directory to save results (default: ./results)
+    num_seeds : int
+        Number of different random seeds to try per level (default: 4)
+    num_processes : int, optional
+        Number of parallel processes (default: number of CPU cores)
     """
     # Create results directory with timestamp subdirectory
     if save_results:
@@ -109,8 +205,9 @@ def compare_ed_vqd(lattice_size='L=1', J1=1.0, J2=0.3, reps=10, maxiter=5000, sa
     print(f"    E2 (ED) = {E2_ED:.8f}")
     print(f"    Gap (E1-E0) = {E1_ED - E0_ED:.8f}")
 
-    # ========== 3. VQD 실행 (Qiskit VQD with build_ansatz) ==========
-    print("\n[3] Running VQD (Qiskit VQD with build_ansatz)...")
+    # ========== 3. VQD 실행 (Multi-seed parallel optimization) ==========
+    print("\n[3] Running VQD with multi-seed parallel optimization...")
+    print(f"    Using {num_seeds} seeds per level, {num_processes or cpu_count()} parallel processes")
 
     nn_edges = edges
     nnn_edges, _ = find_NNN_pairs(edges)
@@ -129,53 +226,72 @@ def compare_ed_vqd(lattice_size='L=1', J1=1.0, J2=0.3, reps=10, maxiter=5000, sa
     # Combine init + parametric
     ans = init_circuit.compose(ans_parametric)
 
-    # VQD 설정
-    estimator = StatevectorEstimator(seed=42)
+    # Setup fidelity for deflation
     sampler = StatevectorSampler(seed=42)
     fidelity = ComputeUncompute(sampler)
 
-    # Progress tracking
+    # Level-by-level optimization with multi-seed parallel runs
     k_levels = 3
+    vqd_energies = []
+    vqd_params = []
+    prev_results = []  # Store previous level results for deflation
+    best_initial_point = None
 
-    # Create progress bars for each level
-    print(f"    Optimizing {k_levels} energy levels (max {maxiter} iterations each)...")
+    print(f"    Optimizing {k_levels} energy levels sequentially...")
 
-    # Track progress with simple counter
-    eval_counts = {i: 0 for i in range(k_levels)}
-    current_level = [-1]
-    last_update = {i: 0 for i in range(k_levels)}
+    for level in range(k_levels):
+        print(f"\n    Level {level}: Running {num_seeds} parallel optimizations...")
 
-    def vqd_callback(eval_count, params, value, meta, level):
-        """VQD callback to show progress"""
-        # Update counter
-        eval_counts[level] = eval_count
+        # Generate seeds for this level
+        base_seed = 1000 * (level + 1)
+        seeds = [base_seed + i for i in range(num_seeds)]
 
-        # Print progress every 50 iterations or when level changes
-        if level != current_level[0]:
-            if current_level[0] >= 0:
-                print(f"\r      Level {current_level[0]}: Completed ({eval_counts[current_level[0]]} evaluations)")
-            print(f"      Level {level}: Starting...", end='', flush=True)
-            current_level[0] = level
-            last_update[level] = 0
-        elif eval_count - last_update[level] >= 50:
-            print(f"\r      Level {level}: {eval_count} evaluations, E={value:.6f}", end='', flush=True)
-            last_update[level] = eval_count
+        # Run parallel optimizations with different seeds
+        run_func = partial(run_vqd_single_level,
+                          level=level,
+                          H_spin=H_spin,
+                          ans=ans,
+                          maxiter=maxiter,
+                          fidelity=fidelity,
+                          prev_results=prev_results,
+                          beta=50.0,
+                          initial_point=best_initial_point)
 
-    opt = COBYLA(maxiter=maxiter)
+        if num_processes == 1:
+            # Sequential execution for debugging
+            results = [run_func(seed) for seed in seeds]
+        else:
+            # Parallel execution
+            with Pool(processes=num_processes) as pool:
+                results = pool.map(run_func, seeds)
 
-    # VQD 실행 (k=3 for 3 eigenvalues)
-    # Use higher beta for better deflation
-    vqd = VQD(estimator, fidelity, ans, opt, k=k_levels, betas=[50.0, 50.0], callback=vqd_callback)
-    vqd_result = vqd.compute_eigenvalues(operator=H_spin)
+        # Find the best result (lowest energy)
+        best_result = min(results, key=lambda x: x['energy'])
+        best_energy = best_result['energy']
+        best_params = best_result['params']
+        best_seed = best_result['seed']
 
-    # Print final status
-    if current_level[0] >= 0:
-        print(f"\r      Level {current_level[0]}: Completed ({eval_counts[current_level[0]]} evaluations)")
-    print()
+        print(f"      Best energy: {best_energy:.8f} (seed={best_seed})")
+        print(f"      Energy range: [{min(r['energy'] for r in results):.8f}, {max(r['energy'] for r in results):.8f}]")
 
-    E0_VQD = float(np.real(vqd_result.eigenvalues[0]))
-    E1_VQD = float(np.real(vqd_result.eigenvalues[1]))
-    E2_VQD = float(np.real(vqd_result.eigenvalues[2]))
+        # Store results
+        vqd_energies.append(best_energy)
+        vqd_params.append(best_params)
+
+        # Create circuit for this level and add to prev_results for next level's deflation
+        best_circuit = ans.assign_parameters(best_params)
+        prev_results.append({
+            'params': best_params,
+            'circuit': best_circuit,
+            'energy': best_energy
+        })
+
+        # Use best params as initial point for next level
+        best_initial_point = best_params
+
+    E0_VQD = vqd_energies[0]
+    E1_VQD = vqd_energies[1]
+    E2_VQD = vqd_energies[2]
     
     print(f"    E0 (VQD) = {E0_VQD:.8f}")
     print(f"    E1 (VQD) = {E1_VQD:.8f}")
@@ -231,16 +347,22 @@ def compare_ed_vqd(lattice_size='L=1', J1=1.0, J2=0.3, reps=10, maxiter=5000, sa
 
     # Prepare results dictionary
     results = {
-        'parameters': {'lattice': lattice_size, 'J1': J1, 'J2': J2, 'reps': reps, 'maxiter': maxiter},
+        'parameters': {
+            'lattice': lattice_size,
+            'J1': J1,
+            'J2': J2,
+            'reps': reps,
+            'maxiter': maxiter,
+            'num_seeds': num_seeds,
+            'num_processes': num_processes or cpu_count()
+        },
         'ED': {'E0': E0_ED, 'E1': E1_ED, 'E2': E2_ED},
         'VQD': {
             'E0': E0_VQD,
             'E1': E1_VQD,
             'E2': E2_VQD,
-            'eigenvalues': vqd_result.eigenvalues,
-            'optimal_parameters': vqd_result.optimal_parameters,
-            'optimal_points': vqd_result.optimal_points,
-            'optimal_values': vqd_result.optimal_values,
+            'eigenvalues': vqd_energies,
+            'optimal_parameters': vqd_params,
         },
         'diff': {'E0': diff_E0, 'E1': diff_E1, 'E2': diff_E2},
         'pass': diff_E0 < tolerance and diff_E1 < tolerance and diff_E2 < tolerance,
@@ -311,17 +433,20 @@ def compare_ed_vqd(lattice_size='L=1', J1=1.0, J2=0.3, reps=10, maxiter=5000, sa
 
 
 # Backward compatibility functions
-def compare_ed_vqd_L1(J1=1.0, J2=0.3, reps=10, maxiter=5000, save_results=True, results_dir=None):
+def compare_ed_vqd_L1(J1=1.0, J2=0.3, reps=10, maxiter=5000, save_results=True, results_dir=None, num_seeds=4, num_processes=None):
     """Backward compatibility wrapper for L=1 lattice."""
-    return compare_ed_vqd('L=1', J1=J1, J2=J2, reps=reps, maxiter=maxiter, save_results=save_results, results_dir=results_dir)
+    return compare_ed_vqd('L=1', J1=J1, J2=J2, reps=reps, maxiter=maxiter, save_results=save_results,
+                         results_dir=results_dir, num_seeds=num_seeds, num_processes=num_processes)
 
-def compare_ed_vqd_L2(J1=1.0, J2=0.3, reps=10, maxiter=5000, save_results=True, results_dir=None):
+def compare_ed_vqd_L2(J1=1.0, J2=0.3, reps=10, maxiter=5000, save_results=True, results_dir=None, num_seeds=4, num_processes=None):
     """Compare ED and VQD for L=2 lattice."""
-    return compare_ed_vqd('L=2', J1=J1, J2=J2, reps=reps, maxiter=maxiter, save_results=save_results, results_dir=results_dir)
+    return compare_ed_vqd('L=2', J1=J1, J2=J2, reps=reps, maxiter=maxiter, save_results=save_results,
+                         results_dir=results_dir, num_seeds=num_seeds, num_processes=num_processes)
 
-def compare_ed_vqd_L4(J1=1.0, J2=0.3, reps=10, maxiter=5000, save_results=True, results_dir=None):
+def compare_ed_vqd_L4(J1=1.0, J2=0.3, reps=10, maxiter=5000, save_results=True, results_dir=None, num_seeds=4, num_processes=None):
     """Compare ED and VQD for L=4 lattice."""
-    return compare_ed_vqd('L=4', J1=J1, J2=J2, reps=reps, maxiter=maxiter, save_results=save_results, results_dir=results_dir)
+    return compare_ed_vqd('L=4', J1=J1, J2=J2, reps=reps, maxiter=maxiter, save_results=save_results,
+                         results_dir=results_dir, num_seeds=num_seeds, num_processes=num_processes)
 
 
 if __name__ == "__main__":
@@ -341,14 +466,18 @@ if __name__ == "__main__":
     J2 = float(sys.argv[3]) if len(sys.argv) > 3 else 0.3
     reps = int(sys.argv[4]) if len(sys.argv) > 4 else 10
     maxiter = int(sys.argv[5]) if len(sys.argv) > 5 else 5000
+    num_seeds = int(sys.argv[6]) if len(sys.argv) > 6 else 4
+    num_processes = int(sys.argv[7]) if len(sys.argv) > 7 else None
 
     print(f"\n{'='*70}")
     print(f"Running ED vs VQD comparison for {lattice_size}")
     print(f"Parameters: J1={J1}, J2={J2}, reps={reps}, maxiter={maxiter}")
+    print(f"Multi-seed: {num_seeds} seeds, {num_processes or cpu_count()} processes")
     print(f"{'='*70}\n")
 
     # Run comparison
-    results, save_paths = compare_ed_vqd(lattice_size, J1=J1, J2=J2, reps=reps, maxiter=maxiter, save_results=True)
+    results, save_paths = compare_ed_vqd(lattice_size, J1=J1, J2=J2, reps=reps, maxiter=maxiter,
+                                        save_results=True, num_seeds=num_seeds, num_processes=num_processes)
 
     if save_paths:
         print(f"\n📁 Results saved to:")

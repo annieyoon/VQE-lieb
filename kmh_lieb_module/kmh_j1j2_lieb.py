@@ -1936,27 +1936,8 @@ def run_and_save_demo_L2_seokhun_SLSQP(J1=1.0, J2=0.3, reps=5, results_dir=None)
                         pairs=pairs)
         
         x0 = np.random.normal(0.0, 0.03/max(1, reps), ans.num_parameters)
-
-        # --- [핵심] 진행바를 위한 Callback 설정 ---
-        # 1. tqdm 바를 생성 (total=max_iter)
-        # 2. VQE가 매 스텝마다 호출할 함수(callback) 정의
-        
-        with tqdm(total=max_iter, desc=f"Run {r+1}/3 Optimization") as pbar:
-            
-            # callback 함수: (평가횟수, 파라미터, 평균값, 표준편차)를 받음
-            def vqe_callback(eval_count, params, mean, std):
-                pbar.update(1)  # 진행바 1칸 전진
-                # 현재 에너지 값을 진행바 옆에 표시
-                pbar.set_postfix({'Energy': f"{mean:.5f}"})
-            
-            # VQE 인스턴스 생성 시 callback 전달
-            vqe = VQE(EstimatorV1(), ans, opt, callback=vqe_callback, initial_point=x0)
-            
-            # 계산 실행
-            res = vqe.compute_minimum_eigenvalue(operator=H)
-            
-        # ---------------------------------------
-
+        vqe = VQE(EstimatorV1(), ans, opt, initial_point=x0)
+        res = vqe.compute_minimum_eigenvalue(operator=H)
         energy = float(np.real(res.eigenvalue))
         print(f"Run {r+1} Final Energy: {energy}")
 

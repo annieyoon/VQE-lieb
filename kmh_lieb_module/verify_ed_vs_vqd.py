@@ -9,8 +9,9 @@ import pickle
 import os
 import csv
 from datetime import datetime
-from multiprocessing import Pool, cpu_count
+from multiprocessing import cpu_count, get_context
 from functools import partial
+import os
 
 def get_lattice_config(lattice_size):
     """
@@ -84,10 +85,17 @@ def run_vqd_single_level(seed, level, H_spin, ans, maxiter, prev_results, beta=5
     dict : {'energy': float, 'params': array, 'seed': int, 'level': int, 'iterations': int}
     """
     import sys
+    import os
     from qiskit_algorithms.optimizers import COBYLA
     from qiskit_algorithms.minimum_eigensolvers import VQE
     from qiskit.primitives import StatevectorEstimator, StatevectorSampler
     from qiskit_algorithms.state_fidelities import ComputeUncompute
+
+    # Disable Qiskit internal parallelization to prevent deadlock in multiprocessing
+    os.environ['QISKIT_IN_PARALLEL'] = 'TRUE'
+    os.environ['OMP_NUM_THREADS'] = '1'
+    os.environ['MKL_NUM_THREADS'] = '1'
+    os.environ['OPENBLAS_NUM_THREADS'] = '1'
 
     estimator = StatevectorEstimator(seed=seed)
 
@@ -288,8 +296,9 @@ def compare_ed_vqd(lattice_size='L=1', J1=1.0, J2=0.3, reps=10, maxiter=5000, sa
             # Sequential execution for debugging
             results = [run_func(seed) for seed in seeds]
         else:
-            # Parallel execution
-            with Pool(processes=num_processes) as pool:
+            # Parallel execution using 'spawn' context to avoid deadlock
+            ctx = get_context('spawn')
+            with ctx.Pool(processes=num_processes) as pool:
                 results = pool.map(run_func, seeds)
 
         print(f"    " + "="*66)

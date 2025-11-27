@@ -10,12 +10,57 @@ import os
 import csv
 from datetime import datetime
 
-def compare_ed_vqd_L1(J1=1.0, J2=0.3, reps=10, save_results=True, results_dir=None):
+def get_lattice_config(lattice_size):
     """
-    L=1 격자에서 ED와 VQD 결과를 비교합니다.
+    Get lattice configuration for different sizes.
 
     Parameters:
     -----------
+    lattice_size : str
+        'L=1', 'L=2', or 'L=4'
+
+    Returns:
+    --------
+    tuple : (pos, edges, mixer_layers, pairs)
+    """
+    if lattice_size == 'L=1':
+        pos, edges = pos1, E1
+        mixer_layers = [[(0,1), (5,6)],
+                        [(0,3), (2,4)],
+                        [(1,2), (6,7)],
+                        [(3,5), (4,7)]]
+        pairs = custom_vbs_pairing('L=1')
+
+    elif lattice_size == 'L=2':
+        pos, edges = pos2, E2
+        mixer_layers = [[(0,1), (2,3), (4,7), (5,8), (9,10), (11,12)],
+                        [(0,3), (1,4), (2,5), (6,9), (7,10), (8,11)],
+                        [(3,6), (4,7), (5,8), (9,12)]]
+        pairs = custom_vbs_pairing('L=2')
+
+    elif lattice_size == 'L=4':
+        pos, edges = pos4, E4
+        # Define mixer layers for L=4 (based on lattice structure)
+        mixer_layers = [
+            [(0,1), (2,3), (4,7), (5,8), (6,10), (9,10), (11,12), (13,16), (14,17), (15,19), (17,18), (19,20)],
+            [(0,5), (1,2), (2,6), (3,4), (4,7), (6,9), (7,12), (8,9), (10,11), (12,15), (13,14), (16,17), (18,19)],
+            [(5,8), (6,10), (9,13), (10,14), (11,15), (14,18)]
+        ]
+        pairs = custom_vbs_pairing('L=4')
+
+    else:
+        raise ValueError(f"Unknown lattice size: {lattice_size}. Must be 'L=1', 'L=2', or 'L=4'")
+
+    return pos, edges, mixer_layers, pairs
+
+def compare_ed_vqd(lattice_size='L=1', J1=1.0, J2=0.3, reps=10, save_results=True, results_dir=None):
+    """
+    ED와 VQD 결과를 비교합니다 (L=1, L=2, L=4 지원).
+
+    Parameters:
+    -----------
+    lattice_size : str
+        Lattice size ('L=1', 'L=2', or 'L=4')
     J1 : float
         Nearest-neighbor coupling
     J2 : float
@@ -27,52 +72,46 @@ def compare_ed_vqd_L1(J1=1.0, J2=0.3, reps=10, save_results=True, results_dir=No
     results_dir : str, optional
         Directory to save results (default: ./results)
     """
-    # Create results directory
+    # Create results directory with timestamp subdirectory
     if save_results:
         if results_dir is None:
-            results_dir = os.path.join(os.path.dirname(__file__), 'results')
+            base_dir = os.path.join(os.path.dirname(__file__), 'results')
+            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            results_dir = os.path.join(base_dir, f"ed_vqd_{lattice_size.replace('=', '')}_{timestamp}")
         os.makedirs(results_dir, exist_ok=True)
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        save_path_pkl = os.path.join(results_dir, f"ed_vqd_comparison_{timestamp}.pkl")
-        save_path_csv = os.path.join(results_dir, f"ed_vqd_comparison_{timestamp}.csv")
-        save_path_txt = os.path.join(results_dir, f"ed_vqd_comparison_{timestamp}.txt")
+        save_path_pkl = os.path.join(results_dir, "comparison.pkl")
+        save_path_csv = os.path.join(results_dir, "comparison.csv")
+        save_path_txt = os.path.join(results_dir, "comparison.txt")
     print("="*70)
-    print(f"ED vs VQD Comparison for L=1 Lattice")
+    print(f"ED vs VQD Comparison for {lattice_size} Lattice")
     print(f"Parameters: J1={J1}, J2={J2}, reps={reps}")
     print("="*70)
-    
+
     # ========== 1. Hamiltonian 생성 ==========
     print("\n[1] Building Hamiltonian...")
-    pos, edges = pos1, E1
+    pos, edges, mixer_layers, pairs = get_lattice_config(lattice_size)
     H_spin, _ = build_J1J2_spin_pauli(pos, edges, J1=J1, J2=J2)
+    print(f"    Lattice: {lattice_size}")
     print(f"    Number of qubits: {H_spin.num_qubits}")
     print(f"    Number of Pauli terms: {len(H_spin)}")
-    
+
     # ========== 2. ED 실행 ==========
     print("\n[2] Running Exact Diagonalization (ED)...")
     ed_results = ED_energy(H_spin)
     E0_ED = ed_results['energies'][0]
     E1_ED = ed_results['energies'][1]
     E2_ED = ed_results['energies'][2]
-    
+
     print(f"    E0 (ED) = {E0_ED:.8f}")
     print(f"    E1 (ED) = {E1_ED:.8f}")
     print(f"    E2 (ED) = {E2_ED:.8f}")
     print(f"    Gap (E1-E0) = {E1_ED - E0_ED:.8f}")
-    
+
     # ========== 3. VQD 실행 (Qiskit VQD with build_ansatz) ==========
     print("\n[3] Running VQD (Qiskit VQD with build_ansatz)...")
 
     nn_edges = edges
     nnn_edges, _ = find_NNN_pairs(edges)
-
-    # Define mixer layers and pairs for L=1
-    mixer_layers = [[(0,1), (5,6)],
-                    [(0,3), (2,4)],
-                    [(1,2), (6,7)],
-                    [(3,5), (4,7)]]
-
-    pairs = custom_vbs_pairing('L=1')
 
     # Build ansatz - get both parametric and init circuits
     ans_parametric, init_circuit = build_ansatz(
@@ -191,7 +230,7 @@ def compare_ed_vqd_L1(J1=1.0, J2=0.3, reps=10, save_results=True, results_dir=No
 
     # Prepare results dictionary
     results = {
-        'parameters': {'J1': J1, 'J2': J2, 'reps': reps},
+        'parameters': {'lattice': lattice_size, 'J1': J1, 'J2': J2, 'reps': reps},
         'ED': {'E0': E0_ED, 'E1': E1_ED, 'E2': E2_ED},
         'VQD': {
             'E0': E0_VQD,
@@ -216,6 +255,7 @@ def compare_ed_vqd_L1(J1=1.0, J2=0.3, reps=10, save_results=True, results_dir=No
         with open(save_path_csv, 'w', newline='') as f:
             writer = csv.writer(f)
             writer.writerow(['Parameter', 'Value'])
+            writer.writerow(['Lattice', lattice_size])
             writer.writerow(['J1', J1])
             writer.writerow(['J2', J2])
             writer.writerow(['reps', reps])
@@ -233,6 +273,7 @@ def compare_ed_vqd_L1(J1=1.0, J2=0.3, reps=10, save_results=True, results_dir=No
             f.write("ED vs VQD Comparison Results\n")
             f.write("="*70 + "\n\n")
             f.write(f"Parameters:\n")
+            f.write(f"  Lattice = {lattice_size}\n")
             f.write(f"  J1 = {J1}\n")
             f.write(f"  J2 = {J2}\n")
             f.write(f"  reps = {reps}\n\n")
@@ -266,9 +307,44 @@ def compare_ed_vqd_L1(J1=1.0, J2=0.3, reps=10, save_results=True, results_dir=No
     return results, (save_path_pkl, save_path_csv, save_path_txt) if save_results else None
 
 
+# Backward compatibility functions
+def compare_ed_vqd_L1(J1=1.0, J2=0.3, reps=10, save_results=True, results_dir=None):
+    """Backward compatibility wrapper for L=1 lattice."""
+    return compare_ed_vqd('L=1', J1=J1, J2=J2, reps=reps, save_results=save_results, results_dir=results_dir)
+
+def compare_ed_vqd_L2(J1=1.0, J2=0.3, reps=10, save_results=True, results_dir=None):
+    """Compare ED and VQD for L=2 lattice."""
+    return compare_ed_vqd('L=2', J1=J1, J2=J2, reps=reps, save_results=save_results, results_dir=results_dir)
+
+def compare_ed_vqd_L4(J1=1.0, J2=0.3, reps=10, save_results=True, results_dir=None):
+    """Compare ED and VQD for L=4 lattice."""
+    return compare_ed_vqd('L=4', J1=J1, J2=J2, reps=reps, save_results=save_results, results_dir=results_dir)
+
+
 if __name__ == "__main__":
-    # Test with default parameters
-    results, save_paths = compare_ed_vqd_L1(J1=1.0, J2=0.3, reps=3, save_results=True)
+    import sys
+
+    # Parse command line arguments
+    if len(sys.argv) > 1:
+        lattice_size = sys.argv[1]
+        if lattice_size not in ['L=1', 'L=2', 'L=4']:
+            print(f"Error: Invalid lattice size '{lattice_size}'. Must be 'L=1', 'L=2', or 'L=4'")
+            sys.exit(1)
+    else:
+        lattice_size = 'L=1'  # Default
+
+    # Get optional parameters
+    J1 = float(sys.argv[2]) if len(sys.argv) > 2 else 1.0
+    J2 = float(sys.argv[3]) if len(sys.argv) > 3 else 0.3
+    reps = int(sys.argv[4]) if len(sys.argv) > 4 else 3
+
+    print(f"\n{'='*70}")
+    print(f"Running ED vs VQD comparison for {lattice_size}")
+    print(f"Parameters: J1={J1}, J2={J2}, reps={reps}")
+    print(f"{'='*70}\n")
+
+    # Run comparison
+    results, save_paths = compare_ed_vqd(lattice_size, J1=J1, J2=J2, reps=reps, save_results=True)
 
     if save_paths:
         print(f"\n📁 Results saved to:")

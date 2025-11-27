@@ -36,6 +36,51 @@ def lieb_L1():
     edges = sorted({_sort_edge(*e) for e in edges})
     return pos, edges
 
+def lieb_L2():
+    """L=2 Lieb lattice: 13 sites"""
+    pos = {
+        0:(0,4), 1:(1,4), 2:(2,4), 3:(3,4), 4:(4,4),
+        5:(0,3), 6:(2,3), 7:(4,3),
+        8:(0,2), 9:(1,2), 10:(2,2), 11:(3,2), 12:(4,2),
+    }
+    edges = [
+        (0,1),(1,2),(2,3),(3,4),
+        (8,9),(9,10),(10,11),(11,12),
+        (0,5),(5,8),
+        (2,6),(6,10),
+        (4,7),(7,12),
+    ]
+    edges = sorted({_sort_edge(*e) for e in edges})
+    return pos, edges
+
+def lieb_L4():
+    """L=4 Lieb lattice: 21 sites"""
+    pos = {}
+    # y=4 top row: 0..4 at x=0..4
+    for i,x in enumerate(range(0,5)):
+        pos[i] = (x,4)
+    # y=3 vertical nodes: 5 at x=0, 6 at x=2, 7 at x=4
+    pos[5]=(0,3); pos[6]=(2,3); pos[7]=(4,3)
+    # y=2 middle row: 8..12 at x=0..4
+    for k,x in enumerate(range(0,5), start=8):
+        pos[k]=(x,2)
+    # y=1 vertical nodes: 13 at x=0, 14 at x=2, 15 at x=4
+    pos[13]=(0,1); pos[14]=(2,1); pos[15]=(4,1)
+    # y=0 bottom row: 16..20 at x=0..4
+    for k,x in enumerate(range(0,5), start=16):
+        pos[k]=(x,0)
+
+    edges = [
+        (0,1),(1,2),(2,3),(3,4),
+        (8,9),(9,10),(10,11),(11,12),
+        (16,17),(17,18),(18,19),(19,20),
+        (0,5),(5,8),(8,13),(13,16),
+        (2,6),(6,10),(10,14),(14,18),
+        (4,7),(7,12),(12,15),(15,20),
+    ]
+    edges = sorted({_sort_edge(*e) for e in edges})
+    return pos, edges
+
 
 #####################################################
 # NNN pairs
@@ -46,8 +91,21 @@ def find_NNN_pairs(edges):
     nnn_edges = []
     if len(edges) >= 8:  # L1
         nnn_edges += [(1,3), (1,4), (3,6), (4,6)]
+    if len(edges) >= 14:  # L2
+        nnn_edges += [(1,5), (1,6), (3,6), (3,7), (5,9), (6,9), (6,11), (7,11)]
+    if len(edges) >= 20:  # L4
+        nnn_edges += [
+            (9,13), (9,14), (11,14), (11,15),
+            (13,17), (14,17), (14,19), (15,19)
+        ]
     nnn_paths = {}
     return nnn_edges, nnn_paths
+
+
+# Create lattice instances
+pos1, E1 = lieb_L1()
+pos2, E2 = lieb_L2()
+pos4, E4 = lieb_L4()
 
 
 #####################################################
@@ -133,6 +191,17 @@ def custom_vbs_pairing(name: str):
     if name == 'L=1':
         pairs = [(0, 1), (2, 4), (3, 5), (6, 7)]
         print(f"L=1 Custom Pairing: {pairs}")
+        return pairs
+    elif name == 'L=2':
+        pairs = [(0, 1), (2, 3), (4, 7), (5, 8), (9, 10), (11, 12)]
+        print(f"L=2 Custom Pairing: {pairs} (unpaired: 6)")
+        return pairs
+    elif name == 'L=4':
+        pairs = [
+            (0, 1), (2, 3), (4,7), (5,8), (6, 10), (12, 15),
+            (13, 16), (17, 18), (19, 20)
+        ]
+        print(f"L=4 Custom Pairing: {pairs} (unpaired: 10 and others)")
         return pairs
     else:
         raise ValueError(f"Unknown lattice: {name}")

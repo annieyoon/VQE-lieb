@@ -289,7 +289,7 @@ def compare_ed_vqd(lattice_size='L=1', J1=1.0, J2=0.3, reps=10, maxiter=5000, sa
                           ans=ans,
                           maxiter=maxiter,
                           prev_results=prev_results,
-                          beta=50.0,
+                          beta=2.0,
                           initial_point=best_initial_point)
 
         if num_processes == 1:

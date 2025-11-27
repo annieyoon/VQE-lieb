@@ -56,7 +56,7 @@ def get_lattice_config(lattice_size):
     return pos, edges, mixer_layers, pairs
 
 
-def run_vqd_single_level(seed, level, H_spin, ans, maxiter, fidelity, prev_results, beta=50.0, initial_point=None):
+def run_vqd_single_level(seed, level, H_spin, ans, maxiter, prev_results, beta=50.0, initial_point=None):
     """
     Run VQD for a single level with a single seed.
 
@@ -72,8 +72,6 @@ def run_vqd_single_level(seed, level, H_spin, ans, maxiter, fidelity, prev_resul
         Ansatz circuit
     maxiter : int
         Maximum iterations
-    fidelity : ComputeUncompute
-        Fidelity calculator for deflation
     prev_results : list of dict
         Previous level results (each with 'params' and 'circuit')
     beta : float
@@ -83,24 +81,45 @@ def run_vqd_single_level(seed, level, H_spin, ans, maxiter, fidelity, prev_resul
 
     Returns:
     --------
-    dict : {'energy': float, 'params': array, 'seed': int, 'level': int}
+    dict : {'energy': float, 'params': array, 'seed': int, 'level': int, 'iterations': int}
     """
+    import sys
     from qiskit_algorithms.optimizers import COBYLA
     from qiskit_algorithms.minimum_eigensolvers import VQE
-    from qiskit.primitives import StatevectorEstimator
+    from qiskit.primitives import StatevectorEstimator, StatevectorSampler
+    from qiskit_algorithms.state_fidelities import ComputeUncompute
 
     estimator = StatevectorEstimator(seed=seed)
+
+    # Create fidelity inside the function (for pickling)
+    sampler = StatevectorSampler(seed=seed)
+    fidelity = ComputeUncompute(sampler)
+
+    # Track iterations
+    iteration_count = [0]
+    last_energy = [None]
+
+    # VQE callback (different signature than scipy COBYLA)
+    def vqe_callback(eval_count, params, value, meta):
+        iteration_count[0] = eval_count
+        last_energy[0] = value
+        # Print progress every 50 iterations
+        if eval_count % 50 == 0 or eval_count == 1:
+            print(f"        [Seed {seed}] Iter {eval_count:4d}: E = {value:.6f}", flush=True)
+
     opt = COBYLA(maxiter=maxiter)
 
     if level == 0:
         # Ground state - standard VQE
-        vqe = VQE(estimator, ans, opt, initial_point=initial_point)
+        vqe = VQE(estimator, ans, opt, initial_point=initial_point, callback=vqe_callback)
         result = vqe.compute_minimum_eigenvalue(operator=H_spin)
         energy = float(np.real(result.eigenvalue))
         params = result.optimal_point
     else:
         # Excited state - VQE with deflation
         # Create deflation cost function
+        eval_count = [0]
+
         def cost_func(params_input):
             # Bind parameters to ansatz
             bound_circuit = ans.assign_parameters(params_input)
@@ -117,7 +136,16 @@ def run_vqd_single_level(seed, level, H_spin, ans, maxiter, fidelity, prev_resul
                 overlap = job.result().fidelities[0]
                 penalty += beta * overlap
 
-            return energy_val + penalty
+            total_cost = energy_val + penalty
+
+            # Track and print progress
+            eval_count[0] += 1
+            iteration_count[0] = eval_count[0]
+            last_energy[0] = energy_val
+            if eval_count[0] % 50 == 0 or eval_count[0] == 1:
+                print(f"        [Seed {seed}] Iter {eval_count[0]:4d}: E = {energy_val:.6f} (cost = {total_cost:.6f})", flush=True)
+
+            return total_cost
 
         # Use scipy optimizer
         from scipy.optimize import minimize
@@ -136,11 +164,14 @@ def run_vqd_single_level(seed, level, H_spin, ans, maxiter, fidelity, prev_resul
         energy = float(np.real(job.result()[0].data.evs))
         params = result_scipy.x
 
+    print(f"        [Seed {seed}] Completed: {iteration_count[0]} iterations, Final E = {energy:.8f}", flush=True)
+
     return {
         'energy': energy,
         'params': params,
         'seed': seed,
-        'level': level
+        'level': level,
+        'iterations': iteration_count[0]
     }
 
 def compare_ed_vqd(lattice_size='L=1', J1=1.0, J2=0.3, reps=10, maxiter=5000, save_results=True, results_dir=None,
@@ -226,10 +257,6 @@ def compare_ed_vqd(lattice_size='L=1', J1=1.0, J2=0.3, reps=10, maxiter=5000, sa
     # Combine init + parametric
     ans = init_circuit.compose(ans_parametric)
 
-    # Setup fidelity for deflation
-    sampler = StatevectorSampler(seed=42)
-    fidelity = ComputeUncompute(sampler)
-
     # Level-by-level optimization with multi-seed parallel runs
     k_levels = 3
     vqd_energies = []
@@ -241,6 +268,7 @@ def compare_ed_vqd(lattice_size='L=1', J1=1.0, J2=0.3, reps=10, maxiter=5000, sa
 
     for level in range(k_levels):
         print(f"\n    Level {level}: Running {num_seeds} parallel optimizations...")
+        print(f"    " + "="*66)
 
         # Generate seeds for this level
         base_seed = 1000 * (level + 1)
@@ -252,7 +280,6 @@ def compare_ed_vqd(lattice_size='L=1', J1=1.0, J2=0.3, reps=10, maxiter=5000, sa
                           H_spin=H_spin,
                           ans=ans,
                           maxiter=maxiter,
-                          fidelity=fidelity,
                           prev_results=prev_results,
                           beta=50.0,
                           initial_point=best_initial_point)
@@ -265,14 +292,23 @@ def compare_ed_vqd(lattice_size='L=1', J1=1.0, J2=0.3, reps=10, maxiter=5000, sa
             with Pool(processes=num_processes) as pool:
                 results = pool.map(run_func, seeds)
 
+        print(f"    " + "="*66)
+
         # Find the best result (lowest energy)
         best_result = min(results, key=lambda x: x['energy'])
         best_energy = best_result['energy']
         best_params = best_result['params']
         best_seed = best_result['seed']
 
-        print(f"      Best energy: {best_energy:.8f} (seed={best_seed})")
-        print(f"      Energy range: [{min(r['energy'] for r in results):.8f}, {max(r['energy'] for r in results):.8f}]")
+        # Print summary of all results
+        print(f"\n    Summary for Level {level}:")
+        for i, r in enumerate(sorted(results, key=lambda x: x['energy'])):
+            marker = "★" if r['seed'] == best_seed else " "
+            print(f"      {marker} Seed {r['seed']}: E = {r['energy']:.8f} ({r['iterations']} iters)")
+
+        print(f"\n      ✓ Best: E = {best_energy:.8f} (seed={best_seed})")
+        print(f"      Range: [{min(r['energy'] for r in results):.8f}, {max(r['energy'] for r in results):.8f}]")
+        print(f"      Spread: {max(r['energy'] for r in results) - min(r['energy'] for r in results):.8f}")
 
         # Store results
         vqd_energies.append(best_energy)

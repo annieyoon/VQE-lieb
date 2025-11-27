@@ -10,7 +10,7 @@ import os
 import csv
 from datetime import datetime
 
-def compare_ed_vqd_L1(J1=1.0, J2=0.3, reps=3, save_results=True, results_dir=None):
+def compare_ed_vqd_L1(J1=1.0, J2=0.3, reps=10, save_results=True, results_dir=None):
     """
     L=1 격자에서 ED와 VQD 결과를 비교합니다.
 
@@ -94,7 +94,7 @@ def compare_ed_vqd_L1(J1=1.0, J2=0.3, reps=3, save_results=True, results_dir=Non
     fidelity = ComputeUncompute(sampler)
 
     # Progress tracking
-    maxiter = 2000
+    maxiter = 5000  # Increased iterations
     k_levels = 3
 
     # Create progress bars for each level

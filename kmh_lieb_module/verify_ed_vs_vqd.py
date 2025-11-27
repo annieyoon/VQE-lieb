@@ -92,12 +92,46 @@ def compare_ed_vqd_L1(J1=1.0, J2=0.3, reps=3, save_results=True, results_dir=Non
     estimator = StatevectorEstimator(seed=42)
     sampler = StatevectorSampler(seed=42)
     fidelity = ComputeUncompute(sampler)
-    opt = COBYLA(maxiter=2000)  # Increased iterations
+
+    # Progress tracking
+    maxiter = 2000
+    k_levels = 3
+
+    # Create progress bars for each level
+    print(f"    Optimizing {k_levels} energy levels (max {maxiter} iterations each)...")
+
+    # Track progress with simple counter
+    eval_counts = {i: 0 for i in range(k_levels)}
+    current_level = [-1]
+    last_update = {i: 0 for i in range(k_levels)}
+
+    def vqd_callback(eval_count, params, value, meta, level):
+        """VQD callback to show progress"""
+        # Update counter
+        eval_counts[level] = eval_count
+
+        # Print progress every 50 iterations or when level changes
+        if level != current_level[0]:
+            if current_level[0] >= 0:
+                print(f"\r      Level {current_level[0]}: Completed ({eval_counts[current_level[0]]} evaluations)")
+            print(f"      Level {level}: Starting...", end='', flush=True)
+            current_level[0] = level
+            last_update[level] = 0
+        elif eval_count - last_update[level] >= 50:
+            print(f"\r      Level {level}: {eval_count} evaluations, E={value:.6f}", end='', flush=True)
+            last_update[level] = eval_count
+
+    opt = COBYLA(maxiter=maxiter)
 
     # VQD 실행 (k=3 for 3 eigenvalues)
     # Use higher beta for better deflation
-    vqd = VQD(estimator, fidelity, ans, opt, k=3, betas=[50.0, 50.0])
+    vqd = VQD(estimator, fidelity, ans, opt, k=k_levels, betas=[50.0, 50.0], callback=vqd_callback)
     vqd_result = vqd.compute_eigenvalues(operator=H_spin)
+
+    # Print final status
+    if current_level[0] >= 0:
+        print(f"\r      Level {current_level[0]}: Completed ({eval_counts[current_level[0]]} evaluations)")
+    print()
 
     E0_VQD = float(np.real(vqd_result.eigenvalues[0]))
     E1_VQD = float(np.real(vqd_result.eigenvalues[1]))

@@ -1897,42 +1897,65 @@ def run_and_save_demo_L1_seokhun_SLSQP(J1=1.0, J2=0.3, reps=5, results_dir=None)
         energy = float(np.real(res.eigenvalue))
         print(f"Energy: {energy}")
 
+#########################################
+# L2_seokhun_SLSQP                      #
+#########################################
+
 def run_and_save_demo_L2_seokhun_SLSQP(J1=1.0, J2=0.3, reps=5, results_dir=None):
-    """Run L=2 demo using build_ansatz and save results"""
     if results_dir is None:
-        results_dir = setup_results_directory()
+        # results_dir = setup_results_directory() # 가정
+        pass
 
     print("\n" + "="*60)
     print(f"Running L=2 demo (seokhun ansatz) with J1={J1}, J2={J2}, reps={reps}")
     print("="*60 + "\n")
 
-    # Get L=2 lattice
+    # (Lattice 및 Hamiltonian 설정 코드 유지...)
     pos, edges = pos2, E2
     nn_edges = edges
     nnn_edges, _ = find_NNN_pairs(edges)
     
-    # Define mixer layers and pairs for L=2
     mixer_layers = [[(0,1), (2,3), (8,9), (10,11)],
                     [(1,2), (3,4), (9,10), (11,12)],
                     [(0,5), (2,6), (4,7)],
                     [(5,8), (6,10), (7,12)]] 
-
-    pairs = custom_vbs_pairing('L=2')  # L=2 singlet pairs
+    pairs = custom_vbs_pairing('L=2')
     H, _ = build_J1J2_spin_pauli(pos, edges, J1=J1, J2=J2)
     
-    # VQE 설정 및 실행
+    # === VQE 실행 루프 ===
     for r in range(3):
-        opt = SLSQP(maxiter=500)   
+        max_iter = 500
+        opt = SLSQP(maxiter=max_iter)   
+        
         ans = build_ansatz(p_layers=reps,
                         n=len(pos),
                         nn_edges=nn_edges,
                         nnn_edges=nnn_edges,
                         mixer_layers=mixer_layers,
                         pairs=pairs)
-        vqe = VQE(EstimatorV1(), ans, opt)
-        res = vqe.compute_minimum_eigenvalue(operator=H)
+        
+        # --- [핵심] 진행바를 위한 Callback 설정 ---
+        # 1. tqdm 바를 생성 (total=max_iter)
+        # 2. VQE가 매 스텝마다 호출할 함수(callback) 정의
+        
+        with tqdm(total=max_iter, desc=f"Run {r+1}/3 Optimization") as pbar:
+            
+            # callback 함수: (평가횟수, 파라미터, 평균값, 표준편차)를 받음
+            def vqe_callback(eval_count, params, mean, std):
+                pbar.update(1)  # 진행바 1칸 전진
+                # 현재 에너지 값을 진행바 옆에 표시
+                pbar.set_postfix({'Energy': f"{mean:.5f}"})
+            
+            # VQE 인스턴스 생성 시 callback 전달
+            vqe = VQE(EstimatorV1(), ans, opt, callback=vqe_callback)
+            
+            # 계산 실행
+            res = vqe.compute_minimum_eigenvalue(operator=H)
+            
+        # ---------------------------------------
+
         energy = float(np.real(res.eigenvalue))
-        print(f"Energy: {energy}")
+        print(f"Run {r+1} Final Energy: {energy}")
 
 #########################################
 # L4_seokhun_SLSQP                      #

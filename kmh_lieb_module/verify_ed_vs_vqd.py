@@ -53,7 +53,7 @@ def get_lattice_config(lattice_size):
 
     return pos, edges, mixer_layers, pairs
 
-def compare_ed_vqd(lattice_size='L=1', J1=1.0, J2=0.3, reps=10, save_results=True, results_dir=None):
+def compare_ed_vqd(lattice_size='L=1', J1=1.0, J2=0.3, reps=10, maxiter=5000, save_results=True, results_dir=None):
     """
     ED와 VQD 결과를 비교합니다 (L=1, L=2, L=4 지원).
 
@@ -67,6 +67,8 @@ def compare_ed_vqd(lattice_size='L=1', J1=1.0, J2=0.3, reps=10, save_results=Tru
         Next-nearest-neighbor coupling
     reps : int
         VQD ansatz depth
+    maxiter : int
+        Maximum iterations for VQD optimizer
     save_results : bool
         Whether to save results to file
     results_dir : str, optional
@@ -84,7 +86,7 @@ def compare_ed_vqd(lattice_size='L=1', J1=1.0, J2=0.3, reps=10, save_results=Tru
         save_path_txt = os.path.join(results_dir, "comparison.txt")
     print("="*70)
     print(f"ED vs VQD Comparison for {lattice_size} Lattice")
-    print(f"Parameters: J1={J1}, J2={J2}, reps={reps}")
+    print(f"Parameters: J1={J1}, J2={J2}, reps={reps}, maxiter={maxiter}")
     print("="*70)
 
     # ========== 1. Hamiltonian 생성 ==========
@@ -133,7 +135,6 @@ def compare_ed_vqd(lattice_size='L=1', J1=1.0, J2=0.3, reps=10, save_results=Tru
     fidelity = ComputeUncompute(sampler)
 
     # Progress tracking
-    maxiter = 5000  # Increased iterations
     k_levels = 3
 
     # Create progress bars for each level
@@ -230,7 +231,7 @@ def compare_ed_vqd(lattice_size='L=1', J1=1.0, J2=0.3, reps=10, save_results=Tru
 
     # Prepare results dictionary
     results = {
-        'parameters': {'lattice': lattice_size, 'J1': J1, 'J2': J2, 'reps': reps},
+        'parameters': {'lattice': lattice_size, 'J1': J1, 'J2': J2, 'reps': reps, 'maxiter': maxiter},
         'ED': {'E0': E0_ED, 'E1': E1_ED, 'E2': E2_ED},
         'VQD': {
             'E0': E0_VQD,
@@ -259,6 +260,7 @@ def compare_ed_vqd(lattice_size='L=1', J1=1.0, J2=0.3, reps=10, save_results=Tru
             writer.writerow(['J1', J1])
             writer.writerow(['J2', J2])
             writer.writerow(['reps', reps])
+            writer.writerow(['maxiter', maxiter])
             writer.writerow([])
             writer.writerow(['Energy Level', 'ED', 'VQD', 'Difference', 'Relative Error (%)'])
             writer.writerow(['E0 (Ground)', f'{E0_ED:.8f}', f'{E0_VQD:.8f}', f'{diff_E0:.8f}', f'{diff_E0/abs(E0_ED)*100:.4f}'])
@@ -276,7 +278,8 @@ def compare_ed_vqd(lattice_size='L=1', J1=1.0, J2=0.3, reps=10, save_results=Tru
             f.write(f"  Lattice = {lattice_size}\n")
             f.write(f"  J1 = {J1}\n")
             f.write(f"  J2 = {J2}\n")
-            f.write(f"  reps = {reps}\n\n")
+            f.write(f"  reps = {reps}\n")
+            f.write(f"  maxiter = {maxiter}\n\n")
             f.write("="*70 + "\n")
             f.write("Energy Comparison\n")
             f.write("="*70 + "\n\n")
@@ -308,17 +311,17 @@ def compare_ed_vqd(lattice_size='L=1', J1=1.0, J2=0.3, reps=10, save_results=Tru
 
 
 # Backward compatibility functions
-def compare_ed_vqd_L1(J1=1.0, J2=0.3, reps=10, save_results=True, results_dir=None):
+def compare_ed_vqd_L1(J1=1.0, J2=0.3, reps=10, maxiter=5000, save_results=True, results_dir=None):
     """Backward compatibility wrapper for L=1 lattice."""
-    return compare_ed_vqd('L=1', J1=J1, J2=J2, reps=reps, save_results=save_results, results_dir=results_dir)
+    return compare_ed_vqd('L=1', J1=J1, J2=J2, reps=reps, maxiter=maxiter, save_results=save_results, results_dir=results_dir)
 
-def compare_ed_vqd_L2(J1=1.0, J2=0.3, reps=10, save_results=True, results_dir=None):
+def compare_ed_vqd_L2(J1=1.0, J2=0.3, reps=10, maxiter=5000, save_results=True, results_dir=None):
     """Compare ED and VQD for L=2 lattice."""
-    return compare_ed_vqd('L=2', J1=J1, J2=J2, reps=reps, save_results=save_results, results_dir=results_dir)
+    return compare_ed_vqd('L=2', J1=J1, J2=J2, reps=reps, maxiter=maxiter, save_results=save_results, results_dir=results_dir)
 
-def compare_ed_vqd_L4(J1=1.0, J2=0.3, reps=10, save_results=True, results_dir=None):
+def compare_ed_vqd_L4(J1=1.0, J2=0.3, reps=10, maxiter=5000, save_results=True, results_dir=None):
     """Compare ED and VQD for L=4 lattice."""
-    return compare_ed_vqd('L=4', J1=J1, J2=J2, reps=reps, save_results=save_results, results_dir=results_dir)
+    return compare_ed_vqd('L=4', J1=J1, J2=J2, reps=reps, maxiter=maxiter, save_results=save_results, results_dir=results_dir)
 
 
 if __name__ == "__main__":
@@ -336,15 +339,16 @@ if __name__ == "__main__":
     # Get optional parameters
     J1 = float(sys.argv[2]) if len(sys.argv) > 2 else 1.0
     J2 = float(sys.argv[3]) if len(sys.argv) > 3 else 0.3
-    reps = int(sys.argv[4]) if len(sys.argv) > 4 else 3
+    reps = int(sys.argv[4]) if len(sys.argv) > 4 else 10
+    maxiter = int(sys.argv[5]) if len(sys.argv) > 5 else 5000
 
     print(f"\n{'='*70}")
     print(f"Running ED vs VQD comparison for {lattice_size}")
-    print(f"Parameters: J1={J1}, J2={J2}, reps={reps}")
+    print(f"Parameters: J1={J1}, J2={J2}, reps={reps}, maxiter={maxiter}")
     print(f"{'='*70}\n")
 
     # Run comparison
-    results, save_paths = compare_ed_vqd(lattice_size, J1=J1, J2=J2, reps=reps, save_results=True)
+    results, save_paths = compare_ed_vqd(lattice_size, J1=J1, J2=J2, reps=reps, maxiter=maxiter, save_results=True)
 
     if save_paths:
         print(f"\n📁 Results saved to:")

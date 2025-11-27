@@ -1891,8 +1891,9 @@ def run_and_save_demo_L1_seokhun_SLSQP(J1=1.0, J2=0.3, reps=5, results_dir=None)
                         nn_edges=nn_edges,
                         nnn_edges=nnn_edges,
                         mixer_layers=mixer_layers,
-                        pairs=pairs)                                         # 옵티마이저
-        vqe = VQE(EstimatorV1(), ans, opt)                # VQE 인스턴스
+                        pairs=pairs)           
+        x0 = np.random.normal(0.0, 0.03/max(1, reps), ans.num_parameters)                              # 옵티마이저
+        vqe = VQE(EstimatorV1(), ans, opt, initial_point=x0)                # VQE 인스턴스
         res = vqe.compute_minimum_eigenvalue(operator=H)                    # 최소 고유치 추정
         energy = float(np.real(res.eigenvalue))
         print(f"Energy: {energy}")
@@ -1934,6 +1935,8 @@ def run_and_save_demo_L2_seokhun_SLSQP(J1=1.0, J2=0.3, reps=5, results_dir=None)
                         mixer_layers=mixer_layers,
                         pairs=pairs)
         
+        x0 = np.random.normal(0.0, 0.03/max(1, reps), ans.num_parameters)
+
         # --- [핵심] 진행바를 위한 Callback 설정 ---
         # 1. tqdm 바를 생성 (total=max_iter)
         # 2. VQE가 매 스텝마다 호출할 함수(callback) 정의
@@ -1947,7 +1950,7 @@ def run_and_save_demo_L2_seokhun_SLSQP(J1=1.0, J2=0.3, reps=5, results_dir=None)
                 pbar.set_postfix({'Energy': f"{mean:.5f}"})
             
             # VQE 인스턴스 생성 시 callback 전달
-            vqe = VQE(EstimatorV1(), ans, opt, callback=vqe_callback)
+            vqe = VQE(EstimatorV1(), ans, opt, callback=vqe_callback, initial_point=x0)
             
             # 계산 실행
             res = vqe.compute_minimum_eigenvalue(operator=H)
@@ -1993,7 +1996,9 @@ def run_and_save_demo_L4_seokhun_SLSQP(J1=1.0, J2=0.3, reps=5, results_dir=None)
                         nnn_edges=nnn_edges,
                         mixer_layers=mixer_layers,
                         pairs=pairs)
-        vqe = VQE(EstimatorV1(), ans, opt)
+        
+        x0 = np.random.normal(0.0, 0.03/max(1, reps), ans.num_parameters)
+        vqe = VQE(EstimatorV1(), ans, opt, initial_point=x0)
         res = vqe.compute_minimum_eigenvalue(operator=H)
         energy = float(np.real(res.eigenvalue))
         print(f"Energy: {energy}")

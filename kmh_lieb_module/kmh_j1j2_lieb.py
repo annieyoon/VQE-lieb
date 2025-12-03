@@ -352,10 +352,19 @@ def build_ansatz(
 
     #---- Init: dimers는 singlet로, singletons는 |0> 유지 ----
     init = QuantumCircuit(n, name=f"Init(per edge)") # 0. 초기화 회로
-    if reverse: init.x(0)
+    #if reverse: init.x(1)
     sing = _prep_singlet_subcircuit() # 1. singlet 준비
-    for (i, j) in pairs:
-        init = init.compose(sing, qubits=[i, j])  # 1을 각 pair에 위치시키기 
+    # for (i, j) in pairs:
+    #     init = init.compose(sing, qubits=[i, j])  # 1을 각 pair에 위치시키기 
+    # [수정] Loop를 돌면서 첫 번째 쌍만 예외 처리
+    for idx, (i, j) in enumerate(pairs):
+        # reverse=True이고 첫 번째 쌍이면 -> 아무것도 안 함 (기본값 |00> 유지)
+        if reverse and idx == 0:
+            pass 
+        # 그 외에는 Singlet 적용
+        else:
+            init = init.compose(sing, qubits=[i, j])
+
     init.barrier()
 
     # ---- Heisenberg pair gate ----

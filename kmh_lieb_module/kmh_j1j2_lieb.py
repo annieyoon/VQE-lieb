@@ -329,6 +329,7 @@ def build_ansatz(
     nnn_edges, # = list of NNN edges
     mixer_layers,          # [[...], [...], ...]
     pairs,                # [(i,j), ...] — singlet
+    reverse = False,
 ):
     """요청된 ansatz 유형과 층수로 파라메트릭 회로 구축"""
     def mixer_edges_for_layer(layer_index):
@@ -351,6 +352,7 @@ def build_ansatz(
 
     #---- Init: dimers는 singlet로, singletons는 |0> 유지 ----
     init = QuantumCircuit(n, name=f"Init(per edge)") # 0. 초기화 회로
+    if reverse: init.x(0)
     sing = _prep_singlet_subcircuit() # 1. singlet 준비
     for (i, j) in pairs:
         init = init.compose(sing, qubits=[i, j])  # 1을 각 pair에 위치시키기 
@@ -390,7 +392,7 @@ def build_ansatz(
 
 
 #######################################
-#      Build Ansatz (original ver)     #
+#      Build Ansatz (original ver)    #
 #######################################
 class SpinJ1J2SymAnsatz:
     """
@@ -1902,7 +1904,7 @@ def run_and_save_demo_L1_seokhun_SLSQP(J1=1.0, J2=0.3, reps=5, results_dir=None)
 # L2_seokhun_SLSQP                      #
 #########################################
 
-def run_and_save_demo_L2_seokhun_SLSQP(J1=1.0, J2=0.3, reps=5, results_dir=None):
+def run_and_save_demo_L2_seokhun_SLSQP(J1=1.0, J2=0.3, reps=5, results_dir=None,reverse=False):
     if results_dir is None:
         # results_dir = setup_results_directory() # 가정
         pass
@@ -1933,7 +1935,7 @@ def run_and_save_demo_L2_seokhun_SLSQP(J1=1.0, J2=0.3, reps=5, results_dir=None)
                         nn_edges=nn_edges,
                         nnn_edges=nnn_edges,
                         mixer_layers=mixer_layers,
-                        pairs=pairs)
+                        pairs=pairs, reverse=reverse)
         
         x0 = np.random.normal(0.0, 0.03/max(1, reps), ans.num_parameters)
         vqe = VQE(EstimatorV1(), ans, opt, initial_point=x0)

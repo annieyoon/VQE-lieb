@@ -270,7 +270,7 @@ def compare_ed_vqd(lattice_size='L=1', J1=1.0, J2=0.3, reps=10, maxiter=5000, sa
     vqd_energies = []
     vqd_params = []
     prev_results = []  # Store previous level results for deflation
-    best_initial_point = None
+    best_initial_point = np.random.normal(0.0, 0.03/max(1, reps), ans.num_parameters)
 
     print(f"    Optimizing {k_levels} energy levels sequentially...")
 
@@ -332,7 +332,7 @@ def compare_ed_vqd(lattice_size='L=1', J1=1.0, J2=0.3, reps=10, maxiter=5000, sa
         })
 
         # Use best params as initial point for next level
-        best_initial_point = best_params
+        best_initial_point = None
 
     E0_VQD = vqd_energies[0]
     E1_VQD = vqd_energies[1]

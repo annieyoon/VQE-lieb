@@ -3,7 +3,10 @@ ED vs VQD 검증 스크립트
 ED (Exact Diagonalization)와 VQD (Variational Quantum Deflation) 결과를 비교합니다.
 """
 
-from kmh_j1j2_lieb_minimal import *
+try:
+    from kmh_lieb_module.kmh_j1j2_lieb_minimal import *
+except ModuleNotFoundError:
+    from kmh_j1j2_lieb_minimal import *
 import numpy as np
 import pickle
 import os
@@ -11,6 +14,7 @@ import csv
 from datetime import datetime
 from multiprocessing import cpu_count, get_context
 from functools import partial
+from qiskit_algorithms.optimizers import SLSQP
 import os
 
 def get_lattice_config(lattice_size):
@@ -115,7 +119,8 @@ def run_vqd_single_level(seed, level, H_spin, ans, maxiter, prev_results, beta=5
         if eval_count % 50 == 0 or eval_count == 1:
             print(f"        [Seed {seed}] Iter {eval_count:4d}: E = {value:.6f}", flush=True)
 
-    opt = COBYLA(maxiter=maxiter)
+    #opt = COBYLA(maxiter=maxiter)
+    opt = SLSQP(maxiter=maxiter)
 
     if level == 0:
         # Ground state - standard VQE
@@ -142,7 +147,8 @@ def run_vqd_single_level(seed, level, H_spin, ans, maxiter, prev_results, beta=5
                 prev_circuit = prev_result['circuit']
                 job = fidelity.run(bound_circuit, prev_circuit)
                 overlap = job.result().fidelities[0]
-                penalty += beta * overlap
+                # Use squared overlap to make penalty stronger when overlap is high
+                penalty += beta * (overlap ** 2)
 
             total_cost = energy_val + penalty
 
@@ -163,7 +169,7 @@ def run_vqd_single_level(seed, level, H_spin, ans, maxiter, prev_results, beta=5
             initial_point = np.random.random(ans.num_parameters) * 2 * np.pi
 
         # Optimize
-        result_scipy = minimize(cost_func, initial_point, method='COBYLA',
+        result_scipy = minimize(cost_func, initial_point, method='SLSQP',
                                options={'maxiter': maxiter})
 
         # Get final energy (without penalty)
@@ -251,30 +257,54 @@ def compare_ed_vqd(lattice_size='L=1', J1=1.0, J2=0.3, reps=10, maxiter=5000, sa
     nn_edges = edges
     nnn_edges, _ = find_NNN_pairs(edges)
 
-    # Build ansatz - get both parametric and init circuits
-    ans_parametric, init_circuit = build_ansatz(
+    # Build parametric ansatz (shared by all levels)
+    ans_parametric, _ = build_ansatz(
         p_layers=reps,
         n=len(pos),
         nn_edges=nn_edges,
         nnn_edges=nnn_edges,
         mixer_layers=mixer_layers,
         pairs=pairs,
-        return_init=True  # Get both circuits
+        return_init=True,
+        initialization=False  # We'll add initialization separately per level
     )
-
-    # Combine init + parametric
-    ans = init_circuit.compose(ans_parametric)
 
     # Level-by-level optimization with multi-seed parallel runs
     k_levels = 3
     vqd_energies = []
     vqd_params = []
     prev_results = []  # Store previous level results for deflation
-    best_initial_point = np.random.normal(0.0, 0.03/max(1, reps), ans.num_parameters)
 
     print(f"    Optimizing {k_levels} energy levels sequentially...")
 
     for level in range(k_levels):
+        # Build ansatz for this level
+        # Level 0 (E0): WITH initialization
+        # Level 1+ (E1, E2, ...): WITHOUT initialization
+        if level == 0:
+            print(f"\n    Level {level} (Ground State): Using singlet initialization")
+            _, init_circuit = build_ansatz(
+                p_layers=reps,
+                n=len(pos),
+                nn_edges=nn_edges,
+                nnn_edges=nnn_edges,
+                mixer_layers=mixer_layers,
+                pairs=pairs,
+                return_init=True,
+                initialization=True  # Include singlet initialization for E0
+            )
+            ans = init_circuit.compose(ans_parametric)
+            best_initial_point = np.random.normal(0.0, 0.03/max(1, reps), ans.num_parameters)
+        else:
+            print(f"\n    Level {level} (Excited State): No initialization")
+            ans = ans_parametric  # No initialization for excited states
+            # For excited states, use previous best params as starting point (with perturbation)
+            if level > 0 and len(vqd_params) > 0:
+                # Start from previous level's parameters with small perturbation
+                perturbation = np.random.normal(0, 0.1, len(vqd_params[-1]))
+                best_initial_point = vqd_params[-1] + perturbation
+            else:
+                best_initial_point = np.random.normal(0.0, 0.03/max(1, reps), ans.num_parameters)
         print(f"\n    Level {level}: Running {num_seeds} parallel optimizations...")
         print(f"    " + "="*66)
 
@@ -283,13 +313,17 @@ def compare_ed_vqd(lattice_size='L=1', J1=1.0, J2=0.3, reps=10, maxiter=5000, sa
         seeds = [base_seed + i for i in range(num_seeds)]
 
         # Run parallel optimizations with different seeds
+        # Use adaptive beta: stronger for higher levels to ensure proper deflation
+        # Beta needs to be >> energy gap to prevent collapse to lower states
+        adaptive_beta = 50.0 * (2 ** level)  # 50, 100, 200 for levels 0, 1, 2
+
         run_func = partial(run_vqd_single_level,
                           level=level,
                           H_spin=H_spin,
                           ans=ans,
                           maxiter=maxiter,
                           prev_results=prev_results,
-                          beta=2.0,
+                          beta=adaptive_beta,
                           initial_point=best_initial_point)
 
         if num_processes == 1:
@@ -310,8 +344,8 @@ def compare_ed_vqd(lattice_size='L=1', J1=1.0, J2=0.3, reps=10, maxiter=5000, sa
         best_seed = best_result['seed']
 
         # Print summary of all results
-        print(f"\n    Summary for Level {level}:")
-        for i, r in enumerate(sorted(results, key=lambda x: x['energy'])):
+        print(f"\n    Summary for Level {level} (beta={adaptive_beta}):")
+        for r in sorted(results, key=lambda x: x['energy']):
             marker = "★" if r['seed'] == best_seed else " "
             print(f"      {marker} Seed {r['seed']}: E = {r['energy']:.8f} ({r['iterations']} iters)")
 
@@ -330,9 +364,6 @@ def compare_ed_vqd(lattice_size='L=1', J1=1.0, J2=0.3, reps=10, maxiter=5000, sa
             'circuit': best_circuit,
             'energy': best_energy
         })
-
-        # Use best params as initial point for next level
-        best_initial_point = None
 
     E0_VQD = vqd_energies[0]
     E1_VQD = vqd_energies[1]

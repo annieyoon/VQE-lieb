@@ -375,6 +375,7 @@ def build_ansatz(
     mixer_layers,          # [[...], [...], ...]
     pairs=None,           # [(i,j), ...] — singlet (optional, for compatibility)
     return_init=False,    # If True, return (parametric_circuit, init_circuit)
+    initialization=True,  # If True, include initialization circuit; if False, skip it
 ):
     """
     파라메트릭 회로만 구축 (초기화 회로는 별도)
@@ -396,6 +397,9 @@ def build_ansatz(
     return_init : bool
         If True, return (parametric_circuit, init_circuit) tuple
         If False, return only parametric_circuit (default)
+    initialization : bool
+        If True, include singlet initialization circuit (default)
+        If False, return empty initialization circuit
 
     Returns:
     --------
@@ -449,7 +453,11 @@ def build_ansatz(
     if return_init:
         if pairs is None:
             raise ValueError("pairs must be provided when return_init=True")
-        init = build_singlet_init(n, pairs)
+        # Only build initialization circuit if initialization=True
+        if initialization:
+            init = build_singlet_init(n, pairs)
+        else:
+            init = QuantumCircuit(n, name="Init(empty)")
         return qc, init
     else:
         return qc

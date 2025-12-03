@@ -244,6 +244,7 @@ def build_ansatz(
     mixer_layers,
     pairs=None,
     return_init=False,
+    initialization=True,
 ):
     """
     Build parametric ansatz circuit.
@@ -264,6 +265,8 @@ def build_ansatz(
         Singlet pairs for initialization
     return_init : bool
         If True, return (parametric_circuit, init_circuit)
+    initialization : bool
+        If True, include initialization circuit; if False, skip it
 
     Returns:
     --------
@@ -307,7 +310,11 @@ def build_ansatz(
     if return_init:
         if pairs is None:
             raise ValueError("pairs must be provided when return_init=True")
-        init = build_singlet_init(n, pairs)
+        # Only build initialization circuit if initialization=True
+        if initialization:
+            init = build_singlet_init(n, pairs)
+        else:
+            init = QuantumCircuit(n, name="Init(empty)")
         return qc, init
     else:
         return qc

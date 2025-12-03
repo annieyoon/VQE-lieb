@@ -257,8 +257,9 @@ def compare_ed_vqd(lattice_size='L=1', J1=1.0, J2=0.3, reps=10, maxiter=5000, sa
     nn_edges = edges
     nnn_edges, _ = find_NNN_pairs(edges)
 
-    # Build parametric ansatz (shared by all levels)
-    ans_parametric, _ = build_ansatz(
+    # Build ansatz with initialization for ALL levels
+    # Level 0 uses initialization, Level 1+ use it too but with different parameter initialization
+    ans_parametric, init_circuit_with = build_ansatz(
         p_layers=reps,
         n=len(pos),
         nn_edges=nn_edges,
@@ -266,8 +267,24 @@ def compare_ed_vqd(lattice_size='L=1', J1=1.0, J2=0.3, reps=10, maxiter=5000, sa
         mixer_layers=mixer_layers,
         pairs=pairs,
         return_init=True,
-        initialization=False  # We'll add initialization separately per level
+        initialization=True  # Use initialization for all levels
     )
+
+    # Ansatz with initialization (for E0)
+    ans_with_init = init_circuit_with.compose(ans_parametric)
+
+    # Ansatz without initialization (for E1, E2)
+    _, init_circuit_without = build_ansatz(
+        p_layers=reps,
+        n=len(pos),
+        nn_edges=nn_edges,
+        nnn_edges=nnn_edges,
+        mixer_layers=mixer_layers,
+        pairs=pairs,
+        return_init=True,
+        initialization=False
+    )
+    ans_without_init = init_circuit_without.compose(ans_parametric)
 
     # Level-by-level optimization with multi-seed parallel runs
     k_levels = 3
@@ -283,28 +300,14 @@ def compare_ed_vqd(lattice_size='L=1', J1=1.0, J2=0.3, reps=10, maxiter=5000, sa
         # Level 1+ (E1, E2, ...): WITHOUT initialization
         if level == 0:
             print(f"\n    Level {level} (Ground State): Using singlet initialization")
-            _, init_circuit = build_ansatz(
-                p_layers=reps,
-                n=len(pos),
-                nn_edges=nn_edges,
-                nnn_edges=nnn_edges,
-                mixer_layers=mixer_layers,
-                pairs=pairs,
-                return_init=True,
-                initialization=True  # Include singlet initialization for E0
-            )
-            ans = init_circuit.compose(ans_parametric)
+            ans = ans_with_init
             best_initial_point = np.random.normal(0.0, 0.03/max(1, reps), ans.num_parameters)
         else:
             print(f"\n    Level {level} (Excited State): No initialization")
-            ans = ans_parametric  # No initialization for excited states
-            # For excited states, use previous best params as starting point (with perturbation)
-            if level > 0 and len(vqd_params) > 0:
-                # Start from previous level's parameters with small perturbation
-                perturbation = np.random.normal(0, 0.1, len(vqd_params[-1]))
-                best_initial_point = vqd_params[-1] + perturbation
-            else:
-                best_initial_point = np.random.normal(0.0, 0.03/max(1, reps), ans.num_parameters)
+            ans = ans_without_init
+            # For excited states, use random initialization with larger spread
+            # to explore different regions of Hilbert space
+            best_initial_point = np.random.uniform(-np.pi, np.pi, ans.num_parameters)
         print(f"\n    Level {level}: Running {num_seeds} parallel optimizations...")
         print(f"    " + "="*66)
 

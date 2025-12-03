@@ -61,7 +61,8 @@ def get_lattice_config(lattice_size):
     return pos, edges, mixer_layers, pairs
 
 
-def run_vqd_single_level(seed, level, H_spin, ans, maxiter, prev_results, beta=50.0, initial_point=None):
+def run_vqd_single_level(seed, level, H_spin, ans, maxiter, prev_results, beta=50.0,
+                         use_initialization=True, reps=10):
     """
     Run VQD for a single level with a single seed.
 
@@ -81,8 +82,10 @@ def run_vqd_single_level(seed, level, H_spin, ans, maxiter, prev_results, beta=5
         Previous level results (each with 'params' and 'circuit')
     beta : float
         Deflation strength parameter
-    initial_point : array-like, optional
-        Initial parameter values
+    use_initialization : bool
+        Whether ansatz uses initialization (affects initial point generation)
+    reps : int
+        Number of repetitions in ansatz (affects initial point generation)
 
     Returns:
     --------
@@ -101,11 +104,22 @@ def run_vqd_single_level(seed, level, H_spin, ans, maxiter, prev_results, beta=5
     os.environ['MKL_NUM_THREADS'] = '1'
     os.environ['OPENBLAS_NUM_THREADS'] = '1'
 
+    # Set random seed for reproducibility
+    np.random.seed(seed)
+
     estimator = StatevectorEstimator(seed=seed)
 
     # Create fidelity inside the function (for pickling)
     sampler = StatevectorSampler(seed=seed)
     fidelity = ComputeUncompute(sampler)
+
+    # Generate initial point based on seed
+    if use_initialization:
+        # For ground state with initialization: small perturbation around zero
+        initial_point = np.random.normal(0.0, 0.03/max(1, reps), ans.num_parameters)
+    else:
+        # For excited states without initialization: random uniform
+        initial_point = np.random.uniform(-np.pi, np.pi, ans.num_parameters)
 
     # Track iterations
     iteration_count = [0]
@@ -119,8 +133,8 @@ def run_vqd_single_level(seed, level, H_spin, ans, maxiter, prev_results, beta=5
         if eval_count % 50 == 0 or eval_count == 1:
             print(f"        [Seed {seed}] Iter {eval_count:4d}: E = {value:.6f}", flush=True)
 
-    #opt = COBYLA(maxiter=maxiter)
-    opt = SLSQP(maxiter=maxiter)
+    opt = COBYLA(maxiter=maxiter)
+    #opt = SLSQP(maxiter=maxiter)
 
     if level == 0:
         # Ground state - standard VQE
@@ -143,12 +157,14 @@ def run_vqd_single_level(seed, level, H_spin, ans, maxiter, prev_results, beta=5
 
             # Add deflation penalty for all previous states
             penalty = 0.0
+            overlaps_list = []
             for prev_result in prev_results:
                 prev_circuit = prev_result['circuit']
                 job = fidelity.run(bound_circuit, prev_circuit)
                 overlap = job.result().fidelities[0]
-                # Use squared overlap to make penalty stronger when overlap is high
-                penalty += beta * (overlap ** 2)
+                overlaps_list.append(overlap)
+                # Use linear overlap (not squared) for more stable optimization
+                penalty += beta * overlap
 
             total_cost = energy_val + penalty
 
@@ -157,20 +173,17 @@ def run_vqd_single_level(seed, level, H_spin, ans, maxiter, prev_results, beta=5
             iteration_count[0] = eval_count[0]
             last_energy[0] = energy_val
             if eval_count[0] % 50 == 0 or eval_count[0] == 1:
-                print(f"        [Seed {seed}] Iter {eval_count[0]:4d}: E = {energy_val:.6f} (cost = {total_cost:.6f})", flush=True)
+                overlaps_str = ", ".join([f"{o:.4f}" for o in overlaps_list])
+                print(f"        [Seed {seed}] Iter {eval_count[0]:4d}: E = {energy_val:.6f}, penalty = {penalty:.6f}, overlaps = [{overlaps_str}], cost = {total_cost:.6f}", flush=True)
 
             return total_cost
 
         # Use scipy optimizer
         from scipy.optimize import minimize
 
-        # Initialize parameters
-        if initial_point is None:
-            initial_point = np.random.random(ans.num_parameters) * 2 * np.pi
-
-        # Optimize
-        result_scipy = minimize(cost_func, initial_point, method='SLSQP',
-                               options={'maxiter': maxiter})
+        # Optimize with COBYLA (more robust for noisy cost functions)
+        result_scipy = minimize(cost_func, initial_point, method='COBYLA',
+                               options={'maxiter': maxiter, 'rhobeg': 0.5})
 
         # Get final energy (without penalty)
         bound_circuit = ans.assign_parameters(result_scipy.x)
@@ -189,7 +202,7 @@ def run_vqd_single_level(seed, level, H_spin, ans, maxiter, prev_results, beta=5
     }
 
 def compare_ed_vqd(lattice_size='L=1', J1=1.0, J2=0.3, reps=10, maxiter=5000, save_results=True, results_dir=None,
-                   num_seeds=4, num_processes=None):
+                   num_seeds=4, num_processes=None, load_e0_path=None, save_e0_only=False):
     """
     ED와 VQD 결과를 비교합니다 (L=1, L=2, L=4 지원).
     각 level에서 여러 initial seed로 병렬 실행하여 가장 낮은 에너지를 선택합니다.
@@ -214,6 +227,10 @@ def compare_ed_vqd(lattice_size='L=1', J1=1.0, J2=0.3, reps=10, maxiter=5000, sa
         Number of different random seeds to try per level (default: 4)
     num_processes : int, optional
         Number of parallel processes (default: number of CPU cores)
+    load_e0_path : str, optional
+        Path to load pre-computed E0 state (pickle file)
+    save_e0_only : bool
+        If True, only compute and save E0, then exit (default: False)
     """
     # Create results directory with timestamp subdirectory
     if save_results:
@@ -257,9 +274,10 @@ def compare_ed_vqd(lattice_size='L=1', J1=1.0, J2=0.3, reps=10, maxiter=5000, sa
     nn_edges = edges
     nnn_edges, _ = find_NNN_pairs(edges)
 
-    # Build ansatz with initialization for ALL levels
-    # Level 0 uses initialization, Level 1+ use it too but with different parameter initialization
-    ans_parametric, init_circuit_with = build_ansatz(
+    # Build ansatz WITH initialization for ALL levels
+    # This ensures all levels use the same circuit structure for proper overlap calculation
+    # E0 will use small perturbation, E1+ will use random initialization
+    ans_parametric, init_circuit = build_ansatz(
         p_layers=reps,
         n=len(pos),
         nn_edges=nn_edges,
@@ -267,24 +285,9 @@ def compare_ed_vqd(lattice_size='L=1', J1=1.0, J2=0.3, reps=10, maxiter=5000, sa
         mixer_layers=mixer_layers,
         pairs=pairs,
         return_init=True,
-        initialization=True  # Use initialization for all levels
+        initialization=True  # Use singlet initialization for all levels
     )
-
-    # Ansatz with initialization (for E0)
-    ans_with_init = init_circuit_with.compose(ans_parametric)
-
-    # Ansatz without initialization (for E1, E2)
-    _, init_circuit_without = build_ansatz(
-        p_layers=reps,
-        n=len(pos),
-        nn_edges=nn_edges,
-        nnn_edges=nnn_edges,
-        mixer_layers=mixer_layers,
-        pairs=pairs,
-        return_init=True,
-        initialization=False
-    )
-    ans_without_init = init_circuit_without.compose(ans_parametric)
+    ans = init_circuit.compose(ans_parametric)
 
     # Level-by-level optimization with multi-seed parallel runs
     k_levels = 3
@@ -292,22 +295,58 @@ def compare_ed_vqd(lattice_size='L=1', J1=1.0, J2=0.3, reps=10, maxiter=5000, sa
     vqd_params = []
     prev_results = []  # Store previous level results for deflation
 
+    # Check if we should load E0 from file
+    e0_loaded = False
+    if load_e0_path is not None and os.path.exists(load_e0_path):
+        print(f"\n    Loading pre-computed E0 from: {load_e0_path}")
+        try:
+            with open(load_e0_path, 'rb') as f:
+                e0_data = pickle.load(f)
+
+            # Validate loaded data
+            if (e0_data['lattice_size'] == lattice_size and
+                e0_data['J1'] == J1 and e0_data['J2'] == J2 and
+                e0_data['reps'] == reps):
+
+                best_energy = e0_data['energy']
+                best_params = e0_data['params']
+                best_circuit = ans.assign_parameters(best_params)
+
+                vqd_energies.append(best_energy)
+                vqd_params.append(best_params)
+                prev_results.append({
+                    'params': best_params,
+                    'circuit': best_circuit,
+                    'energy': best_energy
+                })
+
+                e0_loaded = True
+                print(f"    ✓ E0 loaded successfully: E = {best_energy:.8f}")
+                print(f"      Parameters match: lattice={lattice_size}, J1={J1}, J2={J2}, reps={reps}")
+            else:
+                print(f"    ⚠ Warning: E0 file parameters don't match current settings. Will recompute E0.")
+                print(f"      File: lattice={e0_data['lattice_size']}, J1={e0_data['J1']}, J2={e0_data['J2']}, reps={e0_data['reps']}")
+                print(f"      Current: lattice={lattice_size}, J1={J1}, J2={J2}, reps={reps}")
+        except Exception as e:
+            print(f"    ⚠ Warning: Failed to load E0 from {load_e0_path}: {e}")
+            print(f"      Will recompute E0.")
+
     print(f"    Optimizing {k_levels} energy levels sequentially...")
 
-    for level in range(k_levels):
-        # Build ansatz for this level
-        # Level 0 (E0): WITH initialization
-        # Level 1+ (E1, E2, ...): WITHOUT initialization
+    # Determine which levels to compute
+    start_level = 1 if e0_loaded else 0
+
+    for level in range(start_level, k_levels):
+        # All levels use the same ansatz structure (with singlet initialization)
+        # Level 0: Small perturbation around zero (near singlet)
+        # Level 1+: Random uniform (explore different states)
         if level == 0:
-            print(f"\n    Level {level} (Ground State): Using singlet initialization")
-            ans = ans_with_init
-            best_initial_point = np.random.normal(0.0, 0.03/max(1, reps), ans.num_parameters)
+            print(f"\n    Level {level} (Ground State): Singlet initialization + small perturbation")
+            use_init = True
         else:
-            print(f"\n    Level {level} (Excited State): No initialization")
-            ans = ans_without_init
-            # For excited states, use random initialization with larger spread
-            # to explore different regions of Hilbert space
-            best_initial_point = np.random.uniform(-np.pi, np.pi, ans.num_parameters)
+            print(f"\n    Level {level} (Excited State): Singlet initialization + random parameters")
+            use_init = False
+
         print(f"\n    Level {level}: Running {num_seeds} parallel optimizations...")
         print(f"    " + "="*66)
 
@@ -316,9 +355,12 @@ def compare_ed_vqd(lattice_size='L=1', J1=1.0, J2=0.3, reps=10, maxiter=5000, sa
         seeds = [base_seed + i for i in range(num_seeds)]
 
         # Run parallel optimizations with different seeds
-        # Use adaptive beta: stronger for higher levels to ensure proper deflation
-        # Beta needs to be >> energy gap to prevent collapse to lower states
-        adaptive_beta = 50.0 * (2 ** level)  # 50, 100, 200 for levels 0, 1, 2
+        # Use stronger beta for excited states to ensure orthogonality
+        # Beta needs to be large enough to prevent collapse to lower states
+        if level == 0:
+            adaptive_beta = 50.0  # Ground state (no penalty)
+        else:
+            adaptive_beta = 100.0  # Excited states (stronger penalty)
 
         run_func = partial(run_vqd_single_level,
                           level=level,
@@ -327,7 +369,8 @@ def compare_ed_vqd(lattice_size='L=1', J1=1.0, J2=0.3, reps=10, maxiter=5000, sa
                           maxiter=maxiter,
                           prev_results=prev_results,
                           beta=adaptive_beta,
-                          initial_point=best_initial_point)
+                          use_initialization=use_init,
+                          reps=reps)
 
         if num_processes == 1:
             # Sequential execution for debugging
@@ -367,6 +410,28 @@ def compare_ed_vqd(lattice_size='L=1', J1=1.0, J2=0.3, reps=10, maxiter=5000, sa
             'circuit': best_circuit,
             'energy': best_energy
         })
+
+        # Save E0 if this is level 0 and save_e0_only is True
+        if level == 0 and save_e0_only and save_results and results_dir is not None:
+            e0_save_path = os.path.join(results_dir, "e0_state.pkl")
+            e0_data = {
+                'lattice_size': lattice_size,
+                'J1': J1,
+                'J2': J2,
+                'reps': reps,
+                'maxiter': maxiter,
+                'num_seeds': num_seeds,
+                'energy': best_energy,
+                'params': best_params,
+                'seed': best_seed,
+                'iterations': best_result['iterations']
+            }
+            with open(e0_save_path, 'wb') as f:
+                pickle.dump(e0_data, f)
+            print(f"\n✅ E0 state saved to: {e0_save_path}")
+            print(f"   Energy: {best_energy:.8f}")
+            print(f"   Use this file with --load-e0 option to skip E0 computation in future runs")
+            return {'E0': best_energy}, e0_save_path
 
     E0_VQD = vqd_energies[0]
     E1_VQD = vqd_energies[1]
@@ -548,19 +613,39 @@ if __name__ == "__main__":
     num_seeds = int(sys.argv[6]) if len(sys.argv) > 6 else 4
     num_processes = int(sys.argv[7]) if len(sys.argv) > 7 else None
 
+    # Check for optional flags
+    load_e0_path = None
+    save_e0_only = False
+
+    for arg in sys.argv[1:]:
+        if arg.startswith('--load-e0='):
+            load_e0_path = arg.split('=', 1)[1]
+        elif arg == '--save-e0-only':
+            save_e0_only = True
+
     print(f"\n{'='*70}")
     print(f"Running ED vs VQD comparison for {lattice_size}")
     print(f"Parameters: J1={J1}, J2={J2}, reps={reps}, maxiter={maxiter}")
     print(f"Multi-seed: {num_seeds} seeds, {num_processes or cpu_count()} processes")
+    if load_e0_path:
+        print(f"Loading E0 from: {load_e0_path}")
+    if save_e0_only:
+        print(f"Mode: Save E0 only (will exit after E0 computation)")
     print(f"{'='*70}\n")
 
     # Run comparison
     results, save_paths = compare_ed_vqd(lattice_size, J1=J1, J2=J2, reps=reps, maxiter=maxiter,
-                                        save_results=True, num_seeds=num_seeds, num_processes=num_processes)
+                                        save_results=True, num_seeds=num_seeds, num_processes=num_processes,
+                                        load_e0_path=load_e0_path, save_e0_only=save_e0_only)
 
     if save_paths:
-        print(f"\n📁 Results saved to:")
-        print(f"   - {save_paths[0]}")
-        print(f"   - {save_paths[1]}")
-        print(f"   - {save_paths[2]}")
+        if isinstance(save_paths, str):
+            # E0 only mode
+            print(f"\n📁 E0 state saved to: {save_paths}")
+        else:
+            # Full comparison mode
+            print(f"\n📁 Results saved to:")
+            print(f"   - {save_paths[0]}")
+            print(f"   - {save_paths[1]}")
+            print(f"   - {save_paths[2]}")
 

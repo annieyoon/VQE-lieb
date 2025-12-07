@@ -314,10 +314,9 @@ def compare_ed_vqd(lattice_size='L=1', J1=1.0, J2=0.3, reps=10, maxiter=5000, sa
             with open(load_e0_path, 'rb') as f:
                 e0_data = pickle.load(f)
 
-            # Validate loaded data
+            # Validate loaded data (only check lattice, J1, J2 - reps can differ for E1/E2)
             if (e0_data['lattice_size'] == lattice_size and
-                e0_data['J1'] == J1 and e0_data['J2'] == J2 and
-                e0_data['reps'] == reps):
+                e0_data['J1'] == J1 and e0_data['J2'] == J2):
 
                 best_energy = e0_data['energy']
                 best_params = e0_data['params']
@@ -333,11 +332,12 @@ def compare_ed_vqd(lattice_size='L=1', J1=1.0, J2=0.3, reps=10, maxiter=5000, sa
 
                 e0_loaded = True
                 print(f"    ✓ E0 loaded successfully: E = {best_energy:.8f}")
-                print(f"      Parameters match: lattice={lattice_size}, J1={J1}, J2={J2}, reps={reps}")
+                print(f"      Parameters match: lattice={lattice_size}, J1={J1}, J2={J2}")
+                print(f"      (E0 was computed with reps={e0_data['reps']}, current reps={reps})")
             else:
                 print(f"    ⚠ Warning: E0 file parameters don't match current settings. Will recompute E0.")
-                print(f"      File: lattice={e0_data['lattice_size']}, J1={e0_data['J1']}, J2={e0_data['J2']}, reps={e0_data['reps']}")
-                print(f"      Current: lattice={lattice_size}, J1={J1}, J2={J2}, reps={reps}")
+                print(f"      File: lattice={e0_data['lattice_size']}, J1={e0_data['J1']}, J2={e0_data['J2']}")
+                print(f"      Current: lattice={lattice_size}, J1={J1}, J2={J2}")
         except Exception as e:
             print(f"    ⚠ Warning: Failed to load E0 from {load_e0_path}: {e}")
             print(f"      Will recompute E0.")

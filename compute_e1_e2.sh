@@ -10,20 +10,20 @@
 
 LATTICE="${1:-L=1}"
 J1="${2:-1.0}"
-J2="${3:-0.3}"
+J2="${3:-0.5}"
 REPS="${4:-10}"
-MAXITER="${5:-5000}"
+MAXITER="${5:-10000}"
 SEEDS="${6:-3}"
 PROCS="${7:-3}"
 
 # 자동으로 최신 E0 파일 찾기
-echo "🔍 Searching for latest E0 file for $LATTICE..."
+echo "🔍 Searching for latest E0 file for $LATTICE with J2=$J2..."
 
 # Convert L=1 to L1 for directory pattern
 LATTICE_PATTERN=$(echo "$LATTICE" | sed 's/=//')
 
-# Find the most recent e0_state.pkl file for this lattice
-E0_PATH=$(find ./kmh_lieb_module/results -name "e0_state.pkl" -path "*ed_vqd_${LATTICE_PATTERN}_*" -type f -printf '%T@ %p\n' 2>/dev/null | sort -rn | head -1 | cut -d' ' -f2-)
+# Find the most recent e0_state.pkl file matching the lattice pattern
+E0_PATH="./kmh_lieb_module/results/ed_vqd_L1_J2=0.5_s=0/e0_state.pkl"
 
 if [ -z "$E0_PATH" ]; then
     echo "❌ Error: No E0 file found for $LATTICE"

@@ -424,10 +424,12 @@ def compare_ed_vqd(lattice_size='L=1', J1=1.0, J2=0.3, reps=10, maxiter=5000, sa
             'all_seed_results': results  # Store all seed results for analysis
         })
 
-        # Save E0 if this is level 0 and save_e0_only is True
-        if level == 0 and save_e0_only and save_results and results_dir is not None:
-            e0_save_path = os.path.join(results_dir, "e0_state.pkl")
-            e0_data = {
+        # Save state for each energy level (E0, E1, E2, ...)
+        if save_results and results_dir is not None:
+            state_filename = f"e{level}_state.pkl"
+            state_save_path = os.path.join(results_dir, state_filename)
+            state_data = {
+                'level': level,
                 'lattice_size': lattice_size,
                 'J1': J1,
                 'J2': J2,
@@ -441,12 +443,15 @@ def compare_ed_vqd(lattice_size='L=1', J1=1.0, J2=0.3, reps=10, maxiter=5000, sa
                 'energy_history': best_result.get('energy_history', []),
                 'all_seed_results': results
             }
-            with open(e0_save_path, 'wb') as f:
-                pickle.dump(e0_data, f)
-            print(f"\n✅ E0 state saved to: {e0_save_path}")
+            with open(state_save_path, 'wb') as f:
+                pickle.dump(state_data, f)
+            print(f"\n✅ E{level} state saved to: {state_save_path}")
             print(f"   Energy: {best_energy:.8f}")
-            print(f"   Use this file with --load-e0 option to skip E0 computation in future runs")
-            return {'E0': best_energy}, e0_save_path
+
+            # If this is E0 and save_e0_only is True, return early
+            if level == 0 and save_e0_only:
+                print(f"   Use this file with --load-e0 option to skip E0 computation in future runs")
+                return {'E0': best_energy}, state_save_path
 
     E0_VQD = vqd_energies[0]
     E1_VQD = vqd_energies[1]

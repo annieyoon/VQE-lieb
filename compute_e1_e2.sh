@@ -13,8 +13,8 @@ J1="${2:-1.0}"
 J2="${3:-0.3}"
 REPS="${4:-10}"
 MAXITER="${5:-5000}"
-SEEDS="${6:-4}"
-PROCS="${7:-4}"
+SEEDS="${6:-3}"
+PROCS="${7:-3}"
 
 # 자동으로 최신 E0 파일 찾기
 echo "🔍 Searching for latest E0 file for $LATTICE..."

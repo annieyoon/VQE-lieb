@@ -124,11 +124,13 @@ def run_vqd_single_level(seed, level, H_spin, ans, maxiter, prev_results, beta=5
     # Track iterations
     iteration_count = [0]
     last_energy = [None]
+    energy_history = []  # Track energy vs iteration
 
     # VQE callback (different signature than scipy COBYLA)
     def vqe_callback(eval_count, params, value, meta):
         iteration_count[0] = eval_count
         last_energy[0] = value
+        energy_history.append({'iteration': eval_count, 'energy': value})
         # Print progress every 50 iterations
         if eval_count % 50 == 0 or eval_count == 1:
             print(f"        [Seed {seed}] Iter {eval_count:4d}: E = {value:.6f}", flush=True)
@@ -172,6 +174,7 @@ def run_vqd_single_level(seed, level, H_spin, ans, maxiter, prev_results, beta=5
             eval_count[0] += 1
             iteration_count[0] = eval_count[0]
             last_energy[0] = energy_val
+            energy_history.append({'iteration': eval_count[0], 'energy': energy_val, 'penalty': penalty, 'cost': total_cost})
             if eval_count[0] % 50 == 0 or eval_count[0] == 1:
                 overlaps_str = ", ".join([f"{o:.4f}" for o in overlaps_list])
                 print(f"        [Seed {seed}] Iter {eval_count[0]:4d}: E = {energy_val:.6f}, penalty = {penalty:.6f}, overlaps = [{overlaps_str}], cost = {total_cost:.6f}", flush=True)
@@ -198,7 +201,8 @@ def run_vqd_single_level(seed, level, H_spin, ans, maxiter, prev_results, beta=5
         'params': params,
         'seed': seed,
         'level': level,
-        'iterations': iteration_count[0]
+        'iterations': iteration_count[0],
+        'energy_history': energy_history
     }
 
 def compare_ed_vqd(lattice_size='L=1', J1=1.0, J2=0.3, reps=10, maxiter=5000, save_results=True, results_dir=None,
@@ -257,7 +261,7 @@ def compare_ed_vqd(lattice_size='L=1', J1=1.0, J2=0.3, reps=10, maxiter=5000, sa
 
     # ========== 2. ED 실행 ==========
     print("\n[2] Running Exact Diagonalization (ED)...")
-    ed_results = ED_energy(H_spin)
+    ed_results = ED_energy(H_spin, compute_sz=True)
     E0_ED = ed_results['energies'][0]
     E1_ED = ed_results['energies'][1]
     E2_ED = ed_results['energies'][2]
@@ -266,6 +270,13 @@ def compare_ed_vqd(lattice_size='L=1', J1=1.0, J2=0.3, reps=10, maxiter=5000, sa
     print(f"    E1 (ED) = {E1_ED:.8f}")
     print(f"    E2 (ED) = {E2_ED:.8f}")
     print(f"    Gap (E1-E0) = {E1_ED - E0_ED:.8f}")
+
+    # Print S_z information if available
+    if 'sz_values' in ed_results:
+        print(f"\n    S_z quantum numbers:")
+        print(f"    E0: S_z = {ed_results['sz_values'][0]:.4f}")
+        print(f"    E1: S_z = {ed_results['sz_values'][1]:.4f}")
+        print(f"    E2: S_z = {ed_results['sz_values'][2]:.4f}")
 
     # ========== 3. VQD 실행 (Multi-seed parallel optimization) ==========
     print("\n[3] Running VQD with multi-seed parallel optimization...")
@@ -285,7 +296,7 @@ def compare_ed_vqd(lattice_size='L=1', J1=1.0, J2=0.3, reps=10, maxiter=5000, sa
         mixer_layers=mixer_layers,
         pairs=pairs,
         return_init=True,
-        initialization=True  # Use singlet initialization for all levels
+        initialization='triplet'  # Use singlet initialization for all levels
     )
     ans = init_circuit.compose(ans_parametric)
 
@@ -408,7 +419,9 @@ def compare_ed_vqd(lattice_size='L=1', J1=1.0, J2=0.3, reps=10, maxiter=5000, sa
         prev_results.append({
             'params': best_params,
             'circuit': best_circuit,
-            'energy': best_energy
+            'energy': best_energy,
+            'energy_history': best_result.get('energy_history', []),
+            'all_seed_results': results  # Store all seed results for analysis
         })
 
         # Save E0 if this is level 0 and save_e0_only is True
@@ -424,7 +437,9 @@ def compare_ed_vqd(lattice_size='L=1', J1=1.0, J2=0.3, reps=10, maxiter=5000, sa
                 'energy': best_energy,
                 'params': best_params,
                 'seed': best_seed,
-                'iterations': best_result['iterations']
+                'iterations': best_result['iterations'],
+                'energy_history': best_result.get('energy_history', []),
+                'all_seed_results': results
             }
             with open(e0_save_path, 'wb') as f:
                 pickle.dump(e0_data, f)
@@ -507,6 +522,7 @@ def compare_ed_vqd(lattice_size='L=1', J1=1.0, J2=0.3, reps=10, maxiter=5000, sa
             'E2': E2_VQD,
             'eigenvalues': vqd_energies,
             'optimal_parameters': vqd_params,
+            'optimization_history': prev_results  # Contains energy_history and all_seed_results
         },
         'diff': {'E0': diff_E0, 'E1': diff_E1, 'E2': diff_E2},
         'pass': diff_E0 < tolerance and diff_E1 < tolerance and diff_E2 < tolerance,

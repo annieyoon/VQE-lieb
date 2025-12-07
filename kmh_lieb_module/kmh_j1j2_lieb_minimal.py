@@ -147,39 +147,92 @@ def build_J1J2_spin_pauli(pos, edges, J1=1.0, J2=0.0):
 # Exact Diagonalization
 #####################################################
 
-def ED_energy(H):
-    """Exact diagonalization to get ground and excited states"""
+def ED_energy(H, compute_sz=False):
+    """
+    Exact diagonalization to get ground and excited states
+
+    Parameters:
+    -----------
+    H : SparsePauliOp
+        Hamiltonian
+    compute_sz : bool
+        If True, compute and print S_z quantum number for each state
+
+    Returns:
+    --------
+    dict with 'energies', 'states', 'degeneracies', and optionally 'sz_values'
+    """
+    from qiskit.quantum_info import SparsePauliOp, Pauli
+
     vals, vecs = np.linalg.eigh(H.to_matrix())
-    
+    n_qubits = H.num_qubits
+
+    # Helper function to compute S_z expectation value
+    def compute_sz_expectation(state_vector):
+        """Compute <S_z> = (1/2) * sum_i <Z_i>"""
+        sz_total = 0.0
+        for i in range(n_qubits):
+            # Build Z operator on qubit i
+            pauli_str = ['I'] * n_qubits
+            pauli_str[i] = 'Z'
+            z_op = SparsePauliOp(Pauli(''.join(pauli_str)))
+            z_matrix = z_op.to_matrix()
+
+            # Compute expectation value
+            z_exp = np.real(np.vdot(state_vector, z_matrix @ state_vector))
+            sz_total += 0.5 * z_exp
+        return sz_total
+
     # Ground state
-    e0 = vals.min()  
+    e0 = vals.min()
     mask = np.isclose(vals, e0, atol=1e-9)
     G0 = vecs[:, mask]
     kdeg0 = G0.shape[1] if G0.ndim > 1 else 1
-    print(f"E0_exact = {e0:.6f}  (ground degeneracy k={kdeg0})")
-    
+
+    if compute_sz:
+        sz0 = compute_sz_expectation(G0[:, 0] if kdeg0 > 1 else G0)
+        print(f"E0_exact = {e0:.6f}  (degeneracy k={kdeg0}, S_z={sz0:.4f})")
+    else:
+        print(f"E0_exact = {e0:.6f}  (ground degeneracy k={kdeg0})")
+
     # 1st excited
-    vals = vals[~mask]
-    vecs = vecs[:, ~mask]
-    e1 = vals.min()
-    mask = np.isclose(vals, e1, atol=1e-9)
-    G1 = vecs[:, mask]
-    kdeg1 = np.sum(mask) if mask.ndim == 1 else mask.shape[1]
-    print(f"E1_exact = {e1:.6f}  (1st excited degeneracy k={kdeg1})")
+    vals_remaining = vals[~mask]
+    vecs_remaining = vecs[:, ~mask]
+    e1 = vals_remaining.min()
+    mask1 = np.isclose(vals_remaining, e1, atol=1e-9)
+    G1 = vecs_remaining[:, mask1]
+    kdeg1 = np.sum(mask1) if mask1.ndim == 1 else mask1.shape[1]
+
+    if compute_sz:
+        sz1 = compute_sz_expectation(G1[:, 0] if kdeg1 > 1 else G1)
+        print(f"E1_exact = {e1:.6f}  (degeneracy k={kdeg1}, S_z={sz1:.4f})")
+    else:
+        print(f"E1_exact = {e1:.6f}  (1st excited degeneracy k={kdeg1})")
 
     # 2nd excited
-    vals = vals[~mask]
-    vecs = vecs[:, ~mask]
-    e2 = vals.min()
-    mask = np.isclose(vals, e2, atol=1e-9)
-    G2 = vecs[:, mask]
-    kdeg2 = np.sum(mask) if mask.ndim == 1 else mask.shape[1]
-    print(f"E2_exact = {e2:.6f}  (2nd excited degeneracy k={kdeg2})")
+    vals_remaining = vals_remaining[~mask1]
+    vecs_remaining = vecs_remaining[:, ~mask1]
+    e2 = vals_remaining.min()
+    mask2 = np.isclose(vals_remaining, e2, atol=1e-9)
+    G2 = vecs_remaining[:, mask2]
+    kdeg2 = np.sum(mask2) if mask2.ndim == 1 else mask2.shape[1]
 
-    return {
+    if compute_sz:
+        sz2 = compute_sz_expectation(G2[:, 0] if kdeg2 > 1 else G2)
+        print(f"E2_exact = {e2:.6f}  (degeneracy k={kdeg2}, S_z={sz2:.4f})")
+    else:
+        print(f"E2_exact = {e2:.6f}  (2nd excited degeneracy k={kdeg2})")
+
+    result = {
         "energies": [e0, e1, e2],
         "states": [G0, G1, G2],
+        "degeneracies": [kdeg0, kdeg1, kdeg2],
     }
+
+    if compute_sz:
+        result["sz_values"] = [sz0, sz1, sz2]
+
+    return result
 
 
 #####################################################
@@ -236,6 +289,52 @@ def build_singlet_init(n, pairs):
     return init
 
 
+def build_triplet_init(n, pairs):
+    """
+    Build triplet initialization circuit.
+
+    Strategy: First pair is triplet |T0⟩, rest are singlets.
+    This gives total S=1 (one unpaired spin from the triplet).
+
+    - First pair: |T0⟩ = (|01⟩+|10⟩)/√2  (S=1, m_s=0)
+    - Other pairs: |S⟩ = (|01⟩-|10⟩)/√2  (S=0)
+
+    Total: S_tot = 1
+    """
+    def _prep_triplet_subcircuit():
+        """Prepare triplet |T0⟩ = (|01⟩+|10⟩)/√2"""
+        qc = QuantumCircuit(2, name="prep_triplet")
+        qc.h(0)       # |0⟩ → (|0⟩+|1⟩)/√2
+        qc.cx(0,1)    # (|00⟩+|11⟩)/√2 (Bell state)
+        qc.x(1)       # (|01⟩+|10⟩)/√2
+        # No Z gate! This is |T0⟩ = (|01⟩+|10⟩)/√2
+        return qc
+
+    def _prep_singlet_subcircuit():
+        """Prepare singlet |S⟩ = (|01⟩-|10⟩)/√2"""
+        qc = QuantumCircuit(2, name="prep_singlet")
+        qc.h(0)       # |0⟩ → (|0⟩+|1⟩)/√2
+        qc.cx(0,1)    # (|00⟩+|11⟩)/√2 (Bell state)
+        qc.x(1)       # (|01⟩+|10⟩)/√2
+        qc.z(0)       # (|01⟩-|10⟩)/√2 (singlet!)
+        return qc
+
+    init = QuantumCircuit(n, name=f"Init(triplet)")
+    trip = _prep_triplet_subcircuit()
+    sing = _prep_singlet_subcircuit()
+
+    for idx, (i, j) in enumerate(pairs):
+        if idx == 0:
+            # First pair: triplet
+            init = init.compose(trip, qubits=[i, j])
+        else:
+            # Other pairs: singlet
+            init = init.compose(sing, qubits=[i, j])
+
+    init.barrier()
+    return init
+
+
 def build_ansatz(
     p_layers,
     n,
@@ -244,7 +343,7 @@ def build_ansatz(
     mixer_layers,
     pairs=None,
     return_init=False,
-    initialization=True,
+    initialization='singlet',
 ):
     """
     Build parametric ansatz circuit.
@@ -262,11 +361,14 @@ def build_ansatz(
     mixer_layers : list
         Mixer edges for each layer
     pairs : list, optional
-        Singlet pairs for initialization
+        Pairs for initialization (required when return_init=True)
     return_init : bool
         If True, return (parametric_circuit, init_circuit)
-    initialization : bool
-        If True, include initialization circuit; if False, skip it
+    initialization : str or bool
+        Initialization type:
+        - 'singlet' or True: Build singlet initialization (S=0 sector)
+        - 'triplet': Build triplet initialization (S=1 sector)
+        - False or 'empty': Empty initialization (|000...0⟩ state)
 
     Returns:
     --------
@@ -310,11 +412,22 @@ def build_ansatz(
     if return_init:
         if pairs is None:
             raise ValueError("pairs must be provided when return_init=True")
-        # Only build initialization circuit if initialization=True
-        if initialization:
+
+        # Build initialization circuit based on type
+        # Handle backward compatibility: True -> 'singlet'
+        if initialization is True:
+            initialization = 'singlet'
+
+        if initialization == 'singlet':
             init = build_singlet_init(n, pairs)
-        else:
+        elif initialization == 'triplet':
+            init = build_triplet_init(n, pairs)
+        elif initialization is False or initialization == 'empty':
             init = QuantumCircuit(n, name="Init(empty)")
+        else:
+            raise ValueError(f"Unknown initialization type: {initialization}. "
+                           f"Must be 'singlet', 'triplet', False, or 'empty'")
+
         return qc, init
     else:
         return qc

@@ -1,0 +1,69 @@
+======================================================================
+ED Energy Extraction - J2 Sweep
+======================================================================
+Lattice Size: L=1
+J1: 1.0
+Number of Levels: 6
+J2 Range: 0.1 to 0.9 (step: 0.05)
+Results Directory: results/ed_j2_sweep_L1_20251207_121140
+======================================================================
+
+[1/17] Running ED for J2 = 0.10...
+  ✅ Success: J2 = 0.10
+
+[2/17] Running ED for J2 = 0.15...
+  ✅ Success: J2 = 0.15
+
+[3/17] Running ED for J2 = 0.20...
+  ✅ Success: J2 = 0.20
+
+[4/17] Running ED for J2 = 0.25...
+  ✅ Success: J2 = 0.25
+
+[5/17] Running ED for J2 = 0.30...
+  ✅ Success: J2 = 0.30
+
+[6/17] Running ED for J2 = 0.35...
+  ✅ Success: J2 = 0.35
+
+[7/17] Running ED for J2 = 0.40...
+  ✅ Success: J2 = 0.40
+
+[8/17] Running ED for J2 = 0.45...
+  ✅ Success: J2 = 0.45
+
+[9/17] Running ED for J2 = 0.50...
+  ✅ Success: J2 = 0.50
+
+[10/17] Running ED for J2 = 0.55...
+  ✅ Success: J2 = 0.55
+
+[11/17] Running ED for J2 = 0.60...
+  ✅ Success: J2 = 0.60
+
+[12/17] Running ED for J2 = 0.65...
+  ✅ Success: J2 = 0.65
+
+[13/17] Running ED for J2 = 0.70...
+  ✅ Success: J2 = 0.70
+
+[14/17] Running ED for J2 = 0.75...
+  ✅ Success: J2 = 0.75
+
+[15/17] Running ED for J2 = 0.80...
+  ✅ Success: J2 = 0.80
+
+[16/17] Running ED for J2 = 0.85...
+  ✅ Success: J2 = 0.85
+
+[17/17] Running ED for J2 = 0.90...
+  ✅ Success: J2 = 0.90
+
+======================================================================
+All calculations completed!
+Results saved in: results/ed_j2_sweep_L1_20251207_121140
+======================================================================
+Combining results into summary file...
+✅ Summary file created: results/ed_j2_sweep_L1_20251207_121140/summary_all_j2.csv
+
+Done!

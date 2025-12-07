@@ -10,52 +10,109 @@ import os
 from datetime import datetime
 
 
-def ED_energy_extended(H, num_levels=6):
+def compute_s_squared_expectation(state_vector, n_qubits):
+    """
+    Compute <S²> = <(S_x² + S_y² + S_z²)> for a given state.
+
+    For spin-1/2 system: S_i = (1/2) * σ_i
+    S² = (1/4) * (Σ_i σ_i)²
+
+    Returns S_tot where S² = S_tot(S_tot + 1)
+    """
+    from qiskit.quantum_info import SparsePauliOp
+
+    # Build total spin operators
+    def build_total_spin_op(axis, n_qubits):
+        """Build S_axis = (1/2) * Σ_i σ_axis_i"""
+        terms = []
+        for i in range(n_qubits):
+            pauli_str = ['I'] * n_qubits
+            pauli_str[i] = axis
+            terms.append((''.join(pauli_str), 0.5))
+        return SparsePauliOp.from_list(terms)
+
+    # Build S_x, S_y, S_z
+    S_x = build_total_spin_op('X', n_qubits)
+    S_y = build_total_spin_op('Y', n_qubits)
+    S_z = build_total_spin_op('Z', n_qubits)
+
+    # Compute S² = S_x² + S_y² + S_z²
+    S_squared = (S_x @ S_x) + (S_y @ S_y) + (S_z @ S_z)
+    S_squared_matrix = S_squared.to_matrix()
+
+    # Compute expectation value
+    s_squared_exp = np.real(np.vdot(state_vector, S_squared_matrix @ state_vector))
+
+    # Solve S(S+1) = s_squared_exp for S
+    # S² - S - s_squared_exp = 0
+    # S = (1 + sqrt(1 + 4*s_squared_exp)) / 2
+    s_tot = (-1 + np.sqrt(1 + 4 * s_squared_exp)) / 2
+
+    return s_tot, s_squared_exp
+
+
+def ED_energy_extended(H, num_levels=6, compute_stot=True):
     """
     Exact diagonalization to get ground and excited states up to num_levels.
-    
+
     Parameters:
     -----------
     H : SparsePauliOp
         Hamiltonian operator
     num_levels : int
         Number of energy levels to extract (default: 6 for E0-E5)
-    
+    compute_stot : bool
+        If True, compute total spin S_tot for each state (default: True)
+
     Returns:
     --------
-    dict : Dictionary containing energies, states, and degeneracies
+    dict : Dictionary containing energies, states, degeneracies, and optionally stot_values
     """
     vals, vecs = np.linalg.eigh(H.to_matrix())
-    
+    n_qubits = H.num_qubits
+
     energies = []
     states = []
     degeneracies = []
-    
+    stot_values = []
+
     for level in range(num_levels):
         if len(vals) == 0:
             print(f"Warning: Only {level} energy levels available")
             break
-            
+
         e_min = vals.min()
         mask = np.isclose(vals, e_min, atol=1e-9)
         G = vecs[:, mask]
         kdeg = G.shape[1] if G.ndim > 1 else 1
-        
+
         energies.append(e_min)
         states.append(G)
         degeneracies.append(kdeg)
-        
-        print(f"E{level}_exact = {e_min:.8f}  (degeneracy k={kdeg})")
-        
+
+        # Compute S_tot if requested
+        if compute_stot:
+            state_vec = G[:, 0] if kdeg > 1 else G
+            s_tot, s_squared = compute_s_squared_expectation(state_vec, n_qubits)
+            stot_values.append(s_tot)
+            print(f"E{level}_exact = {e_min:.8f}  (degeneracy k={kdeg}, S_tot={s_tot:.4f})")
+        else:
+            print(f"E{level}_exact = {e_min:.8f}  (degeneracy k={kdeg})")
+
         # Remove this energy level for next iteration
         vals = vals[~mask]
         vecs = vecs[:, ~mask]
-    
-    return {
+
+    result = {
         "energies": energies,
         "states": states,
         "degeneracies": degeneracies,
     }
+
+    if compute_stot:
+        result["stot_values"] = stot_values
+
+    return result
 
 
 def extract_ed_energies(lattice_size='L=1', J1=1.0, J2=0.3, num_levels=6, save_results=True, results_dir=None):
@@ -115,14 +172,20 @@ def extract_ed_energies(lattice_size='L=1', J1=1.0, J2=0.3, num_levels=6, save_r
     
     energies = ed_results['energies']
     degeneracies = ed_results['degeneracies']
-    
+    stot_values = ed_results.get('stot_values', [])
+
     # Print summary
     print("\n" + "="*70)
     print("ENERGY LEVELS SUMMARY")
     print("="*70)
-    for i, (e, deg) in enumerate(zip(energies, degeneracies)):
-        gap = energies[i] - energies[0] if i > 0 else 0.0
-        print(f"E{i} = {e:.8f}  (degeneracy: {deg}, gap from E0: {gap:.8f})")
+    if stot_values:
+        for i, (e, deg, s_tot) in enumerate(zip(energies, degeneracies, stot_values)):
+            gap = energies[i] - energies[0] if i > 0 else 0.0
+            print(f"E{i} = {e:.8f}  (degeneracy: {deg}, S_tot: {s_tot:.4f}, gap from E0: {gap:.8f})")
+    else:
+        for i, (e, deg) in enumerate(zip(energies, degeneracies)):
+            gap = energies[i] - energies[0] if i > 0 else 0.0
+            print(f"E{i} = {e:.8f}  (degeneracy: {deg}, gap from E0: {gap:.8f})")
     print("="*70)
     
     # Save results
@@ -136,11 +199,19 @@ def extract_ed_energies(lattice_size='L=1', J1=1.0, J2=0.3, num_levels=6, save_r
             writer.writerow(['J2', J2])
             writer.writerow(['Num_Levels', num_levels])
             writer.writerow([])
-            writer.writerow(['Level', 'Energy', 'Degeneracy', 'Gap_from_E0'])
-            for i, (e, deg) in enumerate(zip(energies, degeneracies)):
-                gap = e - energies[0] if i > 0 else 0.0
-                writer.writerow([f'E{i}', f'{e:.8f}', deg, f'{gap:.8f}'])
-        
+
+            # Write header with S_tot if available
+            if stot_values:
+                writer.writerow(['Level', 'Energy', 'Degeneracy', 'S_tot', 'Gap_from_E0'])
+                for i, (e, deg, s_tot) in enumerate(zip(energies, degeneracies, stot_values)):
+                    gap = e - energies[0] if i > 0 else 0.0
+                    writer.writerow([f'E{i}', f'{e:.8f}', deg, f'{s_tot:.4f}', f'{gap:.8f}'])
+            else:
+                writer.writerow(['Level', 'Energy', 'Degeneracy', 'Gap_from_E0'])
+                for i, (e, deg) in enumerate(zip(energies, degeneracies)):
+                    gap = e - energies[0] if i > 0 else 0.0
+                    writer.writerow([f'E{i}', f'{e:.8f}', deg, f'{gap:.8f}'])
+
         print(f"\n✅ Results saved to: {save_path_csv}")
     
     return ed_results

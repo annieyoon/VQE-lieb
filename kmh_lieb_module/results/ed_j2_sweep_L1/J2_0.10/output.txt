@@ -1,0 +1,30 @@
+======================================================================
+ED Energy Extraction for L=1 Lattice
+Parameters: J1=1.0, J2=0.1
+======================================================================
+
+[1] Building Hamiltonian...
+    Lattice: L=1
+    Number of qubits: 8
+    Number of Pauli terms: 36
+
+[2] Running Exact Diagonalization (ED) for 6 levels...
+E0_exact = -3.57348817  (degeneracy k=1, S_tot=-0.0000)
+E1_exact = -3.05965167  (degeneracy k=3, S_tot=1.0000)
+E2_exact = -2.72012602  (degeneracy k=1, S_tot=0.0000)
+E3_exact = -2.45143507  (degeneracy k=6, S_tot=1.0000)
+E4_exact = -2.11348382  (degeneracy k=6, S_tot=1.0000)
+E5_exact = -1.93302111  (degeneracy k=3, S_tot=1.0000)
+
+======================================================================
+ENERGY LEVELS SUMMARY
+======================================================================
+E0 = -3.57348817  (degeneracy: 1, S_tot: -0.0000, gap from E0: 0.00000000)
+E1 = -3.05965167  (degeneracy: 3, S_tot: 1.0000, gap from E0: 0.51383649)
+E2 = -2.72012602  (degeneracy: 1, S_tot: 0.0000, gap from E0: 0.85336215)
+E3 = -2.45143507  (degeneracy: 6, S_tot: 1.0000, gap from E0: 1.12205309)
+E4 = -2.11348382  (degeneracy: 6, S_tot: 1.0000, gap from E0: 1.46000434)
+E5 = -1.93302111  (degeneracy: 3, S_tot: 1.0000, gap from E0: 1.64046706)
+======================================================================
+
+✅ Results saved to: /home/annie/VQE-lieb/kmh_lieb_module/results/ed_energies_L1_20251207_121142/ed_energies.csv

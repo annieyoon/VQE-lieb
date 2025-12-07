@@ -11,7 +11,7 @@ from pathlib import Path
 # ============================================================================
 # 여기에 경로를 입력하세요
 # ============================================================================
-PKL_PATH = "/home/annie/VQE-lieb/kmh_lieb_module/results/ed_vqd_L1_J2=0.5_s=0/e0_state.pkl"
+PKL_PATH = "/home/annie/VQE-lieb/kmh_lieb_module/results/ed_vqd_L1_J2=0.5_s=0/e2_state.pkl"
 # ============================================================================
 
 

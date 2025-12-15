@@ -1,0 +1,9 @@
+[project]
+name = "vqe-lieb"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = [
+    "qiskit==1.4.0",
+    "qiskit-algorithms==0.4.0",
+    "tqdm",
+]

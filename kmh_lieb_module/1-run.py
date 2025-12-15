@@ -135,8 +135,8 @@ def run_vqd_single_level(seed, level, H_spin, ans, maxiter, prev_results, beta=5
         if eval_count % 50 == 0 or eval_count == 1:
             print(f"        [Seed {seed}] Iter {eval_count:4d}: E = {value:.6f}", flush=True)
 
-    opt = COBYLA(maxiter=maxiter)
-    #opt = SLSQP(maxiter=maxiter)
+    #opt = COBYLA(maxiter=maxiter)
+    opt = SLSQP(maxiter=maxiter)
 
     if level == 0:
         # Ground state - standard VQE
@@ -185,7 +185,7 @@ def run_vqd_single_level(seed, level, H_spin, ans, maxiter, prev_results, beta=5
         from scipy.optimize import minimize
 
         # Optimize with COBYLA (more robust for noisy cost functions)
-        result_scipy = minimize(cost_func, initial_point, method='COBYLA',
+        result_scipy = minimize(cost_func, initial_point, method='SLSQP',
                                options={'maxiter': maxiter, 'rhobeg': 0.5})
 
         # Get final energy (without penalty)

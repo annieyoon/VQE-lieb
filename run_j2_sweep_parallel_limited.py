@@ -49,6 +49,8 @@ def run_single_j2(args):
         j2_dir_s0 = os.path.join(base_results_dir_s0, f"J2_{J2:.1f}")
         os.makedirs(j2_dir_s0, exist_ok=True)
 
+        # Use num_processes=1 to avoid nested multiprocessing issues
+        # (outer Pool handles J2 parallelization, inner runs sequentially)
         results_s0, save_paths_s0 = compare_ed_vqd_s0(
             lattice_size=LATTICE,
             J1=J1,
@@ -58,7 +60,7 @@ def run_single_j2(args):
             save_results=True,
             results_dir=j2_dir_s0,
             num_seeds=SEEDS,
-            num_processes=PROCS
+            num_processes=1  # Sequential to avoid nested multiprocessing
         )
 
         # ========== Run s1 (triplet initialization) ==========
@@ -75,7 +77,7 @@ def run_single_j2(args):
             save_results=True,
             results_dir=j2_dir_s1,
             num_seeds=SEEDS,
-            num_processes=PROCS
+            num_processes=1  # Sequential to avoid nested multiprocessing
         )
 
         # Extract energies from both s0 and s1
@@ -166,7 +168,7 @@ def run_j2_sweep_parallel(max_parallel_j2=3):
     LATTICE = "L=1"
     J1 = 1.0
     J2_VALUES = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]
-    MAXITER = 5000
+    MAXITER = 100
     SEEDS = 3
     PROCS = 3
     REPS = 10  # Default reps value

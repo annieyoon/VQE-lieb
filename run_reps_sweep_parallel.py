@@ -41,7 +41,7 @@ def run_single_reps(reps, lattice_size, J1, J2, maxiter, num_seeds, num_processe
     """
     try:
         # Import here to avoid issues with multiprocessing
-        from kmh_lieb_module.run import compare_ed_vqd
+        from kmh_lieb_module.run_s0 import compare_ed_vqd
         
         # Create custom results directory
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")

@@ -17,10 +17,10 @@ from multiprocessing import Process, Queue
 import time
 
 try:
-    from kmh_lieb_module.run import compare_ed_vqd
+    from kmh_lieb_module.run_s0 import compare_ed_vqd
 except ModuleNotFoundError:
     sys.path.insert(0, os.path.dirname(__file__))
-    from kmh_lieb_module.run import compare_ed_vqd
+    from kmh_lieb_module.run_s0 import compare_ed_vqd
 
 
 def run_single_j2(J2, base_results_dir, log_file, results_queue, LATTICE, J1, REPS, MAXITER, SEEDS, PROCS):

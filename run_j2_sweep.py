@@ -13,10 +13,10 @@ import numpy as np
 from datetime import datetime
 
 try:
-    from kmh_lieb_module.run import compare_ed_vqd
+    from kmh_lieb_module.run_s0 import compare_ed_vqd
 except ModuleNotFoundError:
     sys.path.insert(0, os.path.dirname(__file__))
-    from kmh_lieb_module.run import compare_ed_vqd
+    from kmh_lieb_module.run_s0 import compare_ed_vqd
 
 
 def run_j2_sweep():

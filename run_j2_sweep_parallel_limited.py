@@ -168,7 +168,7 @@ def run_j2_sweep_parallel(max_parallel_j2=3):
     LATTICE = "L=1"
     J1 = 1.0
     J2_VALUES = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]
-    MAXITER = 100
+    MAXITER = 5000
     SEEDS = 3
     PROCS = 3
     REPS = 10  # Default reps value

@@ -1,0 +1,11 @@
+Parameter,Value
+Lattice,L=2
+J1,1.0
+J2,0.3
+reps,6
+k_levels,1
+
+Energy Level,ED,VQD,Difference,Relative Error (%)
+E0,-5.49025433,-5.48853067,0.00172366,0.0314
+
+Pass/Fail,FAIL

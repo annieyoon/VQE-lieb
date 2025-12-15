@@ -14,7 +14,7 @@ import csv
 from datetime import datetime
 from multiprocessing import cpu_count, get_context
 from functools import partial
-from qiskit_algorithms.optimizers import SLSQP
+from qiskit_algorithms.optimizers import COBYLA
 import os
 
 def get_lattice_config(lattice_size):
@@ -94,6 +94,7 @@ def run_vqd_single_level(seed, level, H_spin, ans, maxiter, prev_results, beta=5
     import sys
     import os
     from qiskit_algorithms.optimizers import COBYLA
+    from qiskit_algorithms.optimizers import COBYLA
     from qiskit_algorithms.minimum_eigensolvers import VQE
     from qiskit.primitives import StatevectorEstimator, StatevectorSampler
     from qiskit_algorithms.state_fidelities import ComputeUncompute
@@ -136,7 +137,7 @@ def run_vqd_single_level(seed, level, H_spin, ans, maxiter, prev_results, beta=5
             print(f"        [Seed {seed}] Iter {eval_count:4d}: E = {value:.6f}", flush=True)
 
     opt = COBYLA(maxiter=maxiter)
-    #opt = SLSQP(maxiter=maxiter)
+    #opt = COBYLA(maxiter=maxiter)
 
     if level == 0:
         # Ground state - standard VQE
@@ -261,22 +262,22 @@ def compare_ed_vqd(lattice_size='L=1', J1=1.0, J2=0.3, reps=10, maxiter=5000, sa
 
     # ========== 2. ED 실행 ==========
     print("\n[2] Running Exact Diagonalization (ED)...")
-    ed_results = ED_energy(H_spin, compute_sz=True)
-    E0_ED = ed_results['energies'][0]
-    E1_ED = ed_results['energies'][1]
-    E2_ED = ed_results['energies'][2]
+    #ed_results = ED_energy(H_spin, compute_sz=True)
+    E0_ED = -5.49025433 #ed_results['energies'][0]
+    E1_ED = -5.09062418 #ed_results['energies'][1]
+    E2_ED = -4.98954882 #ed_results['energies'][2]
 
     print(f"    E0 (ED) = {E0_ED:.8f}")
     print(f"    E1 (ED) = {E1_ED:.8f}")
     print(f"    E2 (ED) = {E2_ED:.8f}")
     print(f"    Gap (E1-E0) = {E1_ED - E0_ED:.8f}")
 
-    # Print S_z information if available
-    if 'sz_values' in ed_results:
-        print(f"\n    S_z quantum numbers:")
-        print(f"    E0: S_z = {ed_results['sz_values'][0]:.4f}")
-        print(f"    E1: S_z = {ed_results['sz_values'][1]:.4f}")
-        print(f"    E2: S_z = {ed_results['sz_values'][2]:.4f}")
+    # # Print S_z information if available
+    # if 'sz_values' in ed_results:
+    #     print(f"\n    S_z quantum numbers:")
+    #     print(f"    E0: S_z = {ed_results['sz_values'][0]:.4f}")
+    #     print(f"    E1: S_z = {ed_results['sz_values'][1]:.4f}")
+    #     print(f"    E2: S_z = {ed_results['sz_values'][2]:.4f}")
 
     # ========== 3. VQD 실행 (Multi-seed parallel optimization) ==========
     print("\n[3] Running VQD with multi-seed parallel optimization...")
@@ -293,10 +294,10 @@ def compare_ed_vqd(lattice_size='L=1', J1=1.0, J2=0.3, reps=10, maxiter=5000, sa
         n=len(pos),
         nn_edges=nn_edges,
         nnn_edges=nnn_edges,
-        mixer_layers=mixer_layers,
+        mixer_layers = mixer_layers,
         pairs=pairs,
         return_init=True,
-        initialization='triplet'  # Use singlet initialization for all levels
+        initialization='singlet'  # Use singlet initialization for all levels
     )
     ans = init_circuit.compose(ans_parametric)
 
@@ -369,9 +370,9 @@ def compare_ed_vqd(lattice_size='L=1', J1=1.0, J2=0.3, reps=10, maxiter=5000, sa
         # Use stronger beta for excited states to ensure orthogonality
         # Beta needs to be large enough to prevent collapse to lower states
         if level == 0:
-            adaptive_beta = 50.0  # Ground state (no penalty)
+            adaptive_beta = 0.0  # Ground state (no penalty)
         else:
-            adaptive_beta = 100.0  # Excited states (stronger penalty)
+            adaptive_beta = 50.0  # Excited states (stronger penalty)
 
         run_func = partial(run_vqd_single_level,
                           level=level,

@@ -296,7 +296,7 @@ def compare_ed_vqd(lattice_size='L=1', J1=1.0, J2=0.3, reps=10, maxiter=5000, sa
         mixer_layers=mixer_layers,
         pairs=pairs,
         return_init=True,
-        initialization='triplet'  # Use singlet initialization for all levels
+        initialization='singlet'  # Use singlet initialization for all levels
     )
     ans = init_circuit.compose(ans_parametric)
 

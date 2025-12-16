@@ -1,0 +1,65 @@
+======================================================================
+VQD J2 Sweep Results - PARALLEL EXECUTION WITH CORE LIMIT
+Running BOTH s0 (singlet) and s1 (triplet) for each J2
+======================================================================
+Lattice: L=1
+J1: 1.0
+Reps: 10
+Max Iterations: 5000
+Seeds: 3
+Processes per J2: 3
+Max parallel J2: 3
+Max total cores: 9
+Timestamp: 20251215_165542
+Results dir s0: kmh_lieb_module/results/J2_sweep_s0_parallel_20251215_165542
+Results dir s1: kmh_lieb_module/results/J2_sweep_s1_parallel_20251215_165542
+======================================================================
+
+J2 = 0.2
+  E0 (ED):  -3.49741032
+  E1 (ED):  -2.99375596
+  Gap (ED): 0.50365436
+
+  s0 (singlet):
+    E0 (VQD): -3.49738607, diff: 0.00002425
+    E1 (VQD): -2.74377612, diff: 0.24997983
+    Gap (VQD): 0.75360995
+
+  s1 (triplet):
+    E0 (VQD): -2.99135302, diff: 0.50605729
+    E1 (VQD): -2.45138862, diff: 0.54236734
+    Gap (VQD): 0.53996441
+  Status: ✅ Success
+
+J2 = 0.3
+  E0 (ED):  -3.42306796
+  E1 (ED):  -2.93106956
+  Gap (ED): 0.49199840
+
+  s0 (singlet):
+    E0 (VQD): -3.42293112, diff: 0.00013684
+    E1 (VQD): -2.76752516, diff: 0.16354440
+    Gap (VQD): 0.65540596
+
+  s1 (triplet):
+    E0 (VQD): -2.92564867, diff: 0.49741929
+    E1 (VQD): -2.46088837, diff: 0.47018120
+    Gap (VQD): 0.46476031
+  Status: ✅ Success
+
+J2 = 0.1
+  E0 (ED):  -3.57348817
+  E1 (ED):  -3.05965167
+  Gap (ED): 0.51383649
+
+  s0 (singlet):
+    E0 (VQD): -3.57328082, diff: 0.00020735
+    E1 (VQD): -2.72157251, diff: 0.33807916
+    Gap (VQD): 0.85170830
+
+  s1 (triplet):
+    E0 (VQD): -3.05767168, diff: 0.51581648
+    E1 (VQD): -2.45030146, diff: 0.60935021
+    Gap (VQD): 0.60737023
+  Status: ✅ Success
+

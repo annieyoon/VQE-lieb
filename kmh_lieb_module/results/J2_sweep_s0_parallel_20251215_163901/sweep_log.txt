@@ -1,0 +1,52 @@
+======================================================================
+VQD J2 Sweep Results - PARALLEL EXECUTION WITH CORE LIMIT
+Running BOTH s0 (singlet) and s1 (triplet) for each J2
+======================================================================
+Lattice: L=1
+J1: 1.0
+Reps: 10
+Max Iterations: 5000
+Seeds: 3
+Processes per J2: 3
+Max parallel J2: 3
+Max total cores: 9
+Timestamp: 20251215_163901
+Results dir s0: kmh_lieb_module/results/J2_sweep_s0_parallel_20251215_163901
+Results dir s1: kmh_lieb_module/results/J2_sweep_s1_parallel_20251215_163901
+======================================================================
+
+J2 = 0.2
+  Status: ❌ Failed - daemonic processes are not allowed to have children
+
+J2 = 0.3
+  Status: ❌ Failed - daemonic processes are not allowed to have children
+
+J2 = 0.1
+  Status: ❌ Failed - daemonic processes are not allowed to have children
+
+J2 = 0.4
+  Status: ❌ Failed - daemonic processes are not allowed to have children
+
+J2 = 0.5
+  Status: ❌ Failed - daemonic processes are not allowed to have children
+
+J2 = 0.6
+  Status: ❌ Failed - daemonic processes are not allowed to have children
+
+J2 = 0.7
+  Status: ❌ Failed - daemonic processes are not allowed to have children
+
+J2 = 0.8
+  Status: ❌ Failed - daemonic processes are not allowed to have children
+
+J2 = 0.9
+  Status: ❌ Failed - daemonic processes are not allowed to have children
+
+======================================================================
+SWEEP COMPLETED
+======================================================================
+Total J2 values processed: 0/9
+Total time: 1.96 minutes (117.83 seconds)
+Summary CSV s0: kmh_lieb_module/results/J2_sweep_s0_parallel_20251215_163901/summary_j2_sweep_s0.csv
+Summary CSV s1: kmh_lieb_module/results/J2_sweep_s1_parallel_20251215_163901/summary_j2_sweep_s1.csv
+======================================================================

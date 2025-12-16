@@ -1,0 +1,14 @@
+======================================================================
+VQD J2 Sweep Results - PARALLEL EXECUTION
+======================================================================
+Lattice: L=1
+J1: 1.0
+Reps: 10
+Max Iterations: 5000
+Seeds: 3
+Processes per J2: 3
+Total parallel J2 values: 9
+Total parallel processes: 27
+Timestamp: 20251215_145200
+======================================================================
+

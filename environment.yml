@@ -89,4 +89,3 @@ dependencies:
       - symengine==0.13.0
       - sympy==1.14.0
       - tqdm==4.67.1
-prefix: /home/yoonjin/miniconda3/envs/qiskit142

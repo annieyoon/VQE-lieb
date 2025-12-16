@@ -95,7 +95,7 @@ for arg in "$@"; do
 done
 
 # Build command
-CMD="cd /home/annie/VQE-lieb && python -m kmh_lieb_module.1-run $LATTICE $J1 $J2 $REPS $MAXITER $SEEDS $PROCS"
+CMD="python -m kmh_lieb_module.1-run $LATTICE $J1 $J2 $REPS $MAXITER $SEEDS $PROCS"
 
 if [ -n "$LOAD_E0" ]; then
     CMD="$CMD --load-e0=$LOAD_E0"

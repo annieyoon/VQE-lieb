@@ -223,8 +223,8 @@ if __name__ == "__main__":
     # Parse command line arguments
     lattice_size = sys.argv[1] if len(sys.argv) > 1 else 'L=1'
     J1 = float(sys.argv[2]) if len(sys.argv) > 2 else 1.0
-    J2 = float(sys.argv[3]) if len(sys.argv) > 3 else 0.3
-    num_levels = int(sys.argv[4]) if len(sys.argv) > 4 else 6
+    J2 = float(sys.argv[3]) if len(sys.argv) > 3 else 0.5
+    num_levels = int(sys.argv[4]) if len(sys.argv) > 4 else 8
     
     if lattice_size not in ['L=1', 'L=2', 'L=4']:
         print(f"Error: Invalid lattice size '{lattice_size}'. Must be 'L=1', 'L=2', or 'L=4'")

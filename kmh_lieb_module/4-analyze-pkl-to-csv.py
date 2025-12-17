@@ -1,15 +1,21 @@
 """
 Pickle to CSV 변환 스크립트
 VQD 결과 pickle 파일을 읽어서 CSV 파일로 변환합니다.
+
+사용법:
+    python 4-analyze-pkl-to-csv.py [pkl_file_path]
+
+    pkl_file_path가 제공되지 않으면 아래 PKL_PATH를 사용합니다.
 """
 
 import pickle
 import csv
 import numpy as np
+import sys
 from pathlib import Path
 
 # ============================================================================
-# 여기에 경로를 입력하세요
+# 여기에 경로를 입력하세요 (명령줄 인자가 없을 때 사용됨)
 # ============================================================================
 PKL_PATH = "/home/annie/VQE-lieb/kmh_lieb_module/results/ed_vqd_L1_J2=0.5_s=0/e2_state.pkl"
 # ============================================================================
@@ -217,5 +223,11 @@ def convert_generic_to_csv(data, output_csv):
 
 
 if __name__ == "__main__":
-    pkl_to_csv(PKL_PATH)
+    # 명령줄 인자가 있으면 그것을 사용, 없으면 PKL_PATH 사용
+    if len(sys.argv) > 1:
+        pkl_path = sys.argv[1]
+    else:
+        pkl_path = PKL_PATH
+
+    pkl_to_csv(pkl_path)
 

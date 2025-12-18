@@ -1,0 +1,11 @@
+Parameter,Value
+Lattice,L=1
+J1,1.0
+J2,0.5
+reps,9
+k_levels,1
+
+Level,ED,VQD,Diff,Rel Err(%),Infidelity
+E0,-3.28077641,-3.28077615,0.00000025,0.0000,1.73553382e-07
+
+Pass/Fail,PASS

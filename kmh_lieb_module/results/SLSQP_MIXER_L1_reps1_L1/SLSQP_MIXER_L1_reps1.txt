@@ -1,0 +1,6 @@
+ED vs VQD Comparison
+Parameters: Lattice=L=1, k=1
+
+Level 0: ED=-3.42306796, VQD=-3.31971275, Diff=0.10335521, Infid=7.07862359e-02
+
+Verdict: FAIL

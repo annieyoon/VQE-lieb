@@ -38,9 +38,16 @@ from kmh_j1j2_lieb_minimal import (
 
 # Import ED function from 2-extract_ed_energies
 # We'll define it inline since it's in a different module
-def ED_energy_extended(H, num_levels=6, compute_stot=True):
+def ED_energy_all_states(H, compute_stot=True):
     """
-    Exact diagonalization to get ground and excited states up to num_levels.
+    Exact diagonalization to get ALL eigenstates individually (not grouped by degeneracy).
+
+    This is needed for VQD comparison because VQD finds orthogonal states within
+    degenerate manifolds, so we need to extract all individual eigenstates.
+
+    Returns:
+    --------
+    dict with 'energies', 'states', and 'stot_values' (all as lists of individual states)
     """
     from qiskit.quantum_info import SparsePauliOp
 
@@ -78,36 +85,24 @@ def ED_energy_extended(H, num_levels=6, compute_stot=True):
 
     energies = []
     states = []
-    degeneracies = []
     stot_values = []
 
-    for level in range(num_levels):
-        if len(vals) == 0:
-            break
+    # Extract ALL individual eigenstates
+    for i in range(len(vals)):
+        energy = vals[i]
+        state_vec = vecs[:, i]
 
-        e_min = vals.min()
-        mask = np.isclose(vals, e_min, atol=1e-9)
-        G = vecs[:, mask]
-        kdeg = G.shape[1] if G.ndim > 1 else 1
-
-        energies.append(e_min)
-        states.append(G)
-        degeneracies.append(kdeg)
+        energies.append(energy)
+        states.append(state_vec)
 
         # Compute S_tot if requested
         if compute_stot:
-            state_vec = G[:, 0] if kdeg > 1 else G
             s_tot, s_squared = compute_s_squared_expectation(state_vec, n_qubits)
             stot_values.append(s_tot)
-
-        # Remove this energy level for next iteration
-        vals = vals[~mask]
-        vecs = vecs[:, ~mask]
 
     result = {
         "energies": energies,
         "states": states,
-        "degeneracies": degeneracies,
     }
 
     if compute_stot:
@@ -120,7 +115,7 @@ def ED_energy_extended(H, num_levels=6, compute_stot=True):
 # 여기에 폴더 경로를 입력하세요
 # 예: "kmh_lieb_module/results/ed_vqd_L1_J2=0.3_s=0_repsSweep"
 # ============================================================================
-SWEEP_FOLDER = "kmh_lieb_module/results/ed_vqd_L1_J2=0.7_s=0_repsSweep_iter10000"
+SWEEP_FOLDER = "kmh_lieb_module/results/ed_vqd_L1_J2=0.7_s=1_repsSweep_iter10000"
 # ============================================================================
 
 
@@ -165,8 +160,13 @@ def get_lattice_config(lattice_size):
     return pos, edges, mixer_layers, pairs
 
 
-def compute_ed_states(lattice_size, J1, J2, s_value, num_levels=8):
-    """ED를 실행하여 s 값에 해당하는 eigenstate들을 추출"""
+def compute_ed_states(lattice_size, J1, J2, s_value):
+    """
+    ED를 실행하여 s 값에 해당하는 eigenstate들을 추출.
+
+    Note: This extracts ALL individual eigenstates (not grouped by degeneracy)
+    and filters by s_value. This is needed for VQD comparison.
+    """
     if lattice_size == 'L=1':
         pos, edges = pos1, E1
     elif lattice_size == 'L=2':
@@ -175,28 +175,26 @@ def compute_ed_states(lattice_size, J1, J2, s_value, num_levels=8):
         pos, edges = pos4, E4
     else:
         raise ValueError(f"Unknown lattice size: {lattice_size}")
-    
+
     H_spin, _ = build_J1J2_spin_pauli(pos, edges, J1=J1, J2=J2)
-    ed_results = ED_energy_extended(H_spin, num_levels=num_levels, compute_stot=True)
-    
+    ed_results = ED_energy_all_states(H_spin, compute_stot=True)
+
     energies = ed_results['energies']
     states = ed_results['states']
     stot_values = ed_results['stot_values']
-    
+
     filtered_states = []
+    filtered_energies = []
     for i, (energy, state, stot) in enumerate(zip(energies, states, stot_values)):
         s_rounded = int(round(stot))
         if s_rounded == s_value:
-            if state.ndim > 1:
-                state_vec = state[:, 0]
-            else:
-                state_vec = state
-            filtered_states.append(state_vec)
-            print(f"  E{i}: S_tot={stot:.4f} (s={s_rounded}) -> included")
+            filtered_states.append(state)
+            filtered_energies.append(energy)
+            print(f"  State {i}: E={energy:.8f}, S_tot={stot:.4f} (s={s_rounded}) -> included")
         else:
-            print(f"  E{i}: S_tot={stot:.4f} (s={s_rounded}) -> excluded")
-    
-    return filtered_states
+            print(f"  State {i}: E={energy:.8f}, S_tot={stot:.4f} (s={s_rounded}) -> excluded")
+
+    return filtered_states, filtered_energies
 
 
 def reconstruct_statevector(params, lattice_size, J1, J2, reps, initialization='singlet'):
@@ -281,29 +279,37 @@ def analyze_infidelity_vs_reps(sweep_folder):
         raise ValueError(f"Unknown lattice size: {lattice_size}")
 
     H_spin, _ = build_J1J2_spin_pauli(pos, edges, J1=J1, J2=J2)
-    ed_results = ED_energy_extended(H_spin, num_levels=8, compute_stot=True)
+    ed_results = ED_energy_all_states(H_spin, compute_stot=True)
 
     energies = ed_results['energies']
     states = ed_results['states']
     stot_values = ed_results['stot_values']
-    degeneracies = ed_results['degeneracies']
 
     # Filter ED states by s value
     ed_states = []
-    for i, (energy, state, stot, deg) in enumerate(zip(energies, states, stot_values, degeneracies)):
+    ed_energies = []
+    for i, (energy, state, stot) in enumerate(zip(energies, states, stot_values)):
         s_rounded = int(round(stot))
-        if state.ndim > 1:
-            state_vec = state[:, 0]
-        else:
-            state_vec = state
 
         if s_rounded == s_value:
-            ed_states.append(state_vec)
-            print(f"  E{i}: Energy={energy:.8f}, S_tot={stot:.4f} (s={s_rounded}), deg={deg} -> included")
+            ed_states.append(state)
+            ed_energies.append(energy)
+            print(f"  State {i}: Energy={energy:.8f}, S_tot={stot:.4f} (s={s_rounded}) -> included")
         else:
-            print(f"  E{i}: Energy={energy:.8f}, S_tot={stot:.4f} (s={s_rounded}), deg={deg} -> excluded")
+            print(f"  State {i}: Energy={energy:.8f}, S_tot={stot:.4f} (s={s_rounded}) -> excluded")
 
-    print(f"Found {len(ed_states)} ED states with s={s_value}")
+    print(f"\nFound {len(ed_states)} ED states with s={s_value}")
+
+    # Print summary of unique energy levels
+    unique_energies = []
+    for e in ed_energies:
+        if not any(np.isclose(e, ue, atol=1e-9) for ue in unique_energies):
+            unique_energies.append(e)
+
+    print(f"Unique energy levels in s={s_value} sector:")
+    for i, e in enumerate(unique_energies[:5]):  # Show first 5
+        deg = sum(1 for ee in ed_energies if np.isclose(ee, e, atol=1e-9))
+        print(f"  Level {i}: E={e:.8f} (degeneracy: {deg})")
 
     if len(ed_states) == 0:
         print(f"❌ Error: No ED states found with s={s_value}")
@@ -354,22 +360,9 @@ def analyze_infidelity_vs_reps(sweep_folder):
 
             vqd_level_idx = int(match.group(1))
 
-            # VQD e0 -> 1st s-filtered ED state (index 0)
-            # VQD e1 -> 2nd s-filtered ED state (index 1)
-            # VQD e2 -> 3rd s-filtered ED state (index 2)
-            # etc.
-            ed_state_idx = vqd_level_idx
-
-            if ed_state_idx >= len(ed_states):
-                print(f"    ⚠️  Skipping {pkl_file.name}: no corresponding ED state (only {len(ed_states)} s={s_value} states available)")
-                continue
-
             # Load VQD state
             with open(pkl_file, 'rb') as f:
                 vqd_data = pickle.load(f)
-
-            # Get corresponding ED state
-            ed_state = ed_states[ed_state_idx]
 
             # Compute infidelity for all seeds
             infidelities_for_seeds = []
@@ -381,18 +374,58 @@ def analyze_infidelity_vs_reps(sweep_folder):
                     vqd_state = reconstruct_statevector(
                         params, lattice_size, J1, J2, reps_value, initialization
                     )
-                    fidelity = compute_fidelity(ed_state, vqd_state)
-                    infidelity = 1.0 - fidelity
-                    infidelities_for_seeds.append(infidelity)
+
+                    # For degenerate manifolds, find the maximum fidelity with any ED state
+                    # in the same energy level
+                    # First, determine which energy level this VQD state should correspond to
+                    if vqd_level_idx < len(unique_energies):
+                        target_energy = unique_energies[vqd_level_idx]
+
+                        # Find all ED states with this energy
+                        degenerate_ed_states = [
+                            ed_states[i] for i in range(len(ed_states))
+                            if np.isclose(ed_energies[i], target_energy, atol=1e-9)
+                        ]
+
+                        # Compute fidelity with all degenerate states and take maximum
+                        max_fidelity = 0.0
+                        for ed_state in degenerate_ed_states:
+                            fidelity = compute_fidelity(ed_state, vqd_state)
+                            max_fidelity = max(max_fidelity, fidelity)
+
+                        infidelity = 1.0 - max_fidelity
+                        infidelities_for_seeds.append(infidelity)
+                    else:
+                        # If VQD level exceeds available unique energy levels, skip
+                        continue
             else:
                 # Fallback to single best params
                 params = vqd_data['params']
                 vqd_state = reconstruct_statevector(
                     params, lattice_size, J1, J2, reps_value, initialization
                 )
-                fidelity = compute_fidelity(ed_state, vqd_state)
-                infidelity = 1.0 - fidelity
-                infidelities_for_seeds.append(infidelity)
+
+                # Same logic for single params
+                if vqd_level_idx < len(unique_energies):
+                    target_energy = unique_energies[vqd_level_idx]
+
+                    degenerate_ed_states = [
+                        ed_states[i] for i in range(len(ed_states))
+                        if np.isclose(ed_energies[i], target_energy, atol=1e-9)
+                    ]
+
+                    max_fidelity = 0.0
+                    for ed_state in degenerate_ed_states:
+                        fidelity = compute_fidelity(ed_state, vqd_state)
+                        max_fidelity = max(max_fidelity, fidelity)
+
+                    infidelity = 1.0 - max_fidelity
+                    infidelities_for_seeds.append(infidelity)
+                else:
+                    continue
+
+            if len(infidelities_for_seeds) == 0:
+                continue
 
             # Compute mean and std
             mean_infidelity = np.mean(infidelities_for_seeds)

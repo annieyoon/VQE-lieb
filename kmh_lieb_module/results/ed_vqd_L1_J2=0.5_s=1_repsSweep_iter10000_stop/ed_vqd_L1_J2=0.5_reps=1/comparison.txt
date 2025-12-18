@@ -6,9 +6,9 @@ Parameters:
   Lattice = L=1
   J1 = 1.0
   J2 = 0.5
-  reps = 4
+  reps = 1
   maxiter = 10000
-  num_states = 1
+  num_states = 2
 
 ======================================================================
 Energy Comparison
@@ -16,9 +16,15 @@ Energy Comparison
 
 Ground State (E0):
   ED:  -3.28077641
-  VQD: -2.81208577
-  Difference: 0.46869064
-  Relative Error: 14.2860%
+  VQD: -2.64564973
+  Difference: 0.63512667
+  Relative Error: 19.3590%
+
+1st Excited State (E1):
+  ED:  -2.82072051
+  VQD: -2.17618582
+  Difference: 0.64453469
+  Relative Error: 22.8500%
 
 ======================================================================
 Verdict: FAIL

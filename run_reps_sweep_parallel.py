@@ -109,7 +109,7 @@ def main():
     # Fixed parameters
     LATTICE = "L=1"
     J1 = 1.0
-    J2 = 0.7
+    J2 = 0.3
     MAXITER = 10000#5000
     SEEDS = 3
     PROCS = 3

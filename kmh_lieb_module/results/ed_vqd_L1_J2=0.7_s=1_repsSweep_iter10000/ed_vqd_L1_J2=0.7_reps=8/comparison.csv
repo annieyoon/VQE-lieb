@@ -1,12 +1,12 @@
 Parameter,Value
 Lattice,L=1
 J1,1.0
-J2,0.5
-reps,2
+J2,0.7
+reps,8
 maxiter,10000
 num_states,1
 
 Energy Level,ED,VQD,Difference,Relative Error (%)
-E0 (Ground),-3.28077641,-2.73852992,0.54224648,16.5280
+E0 (Ground),-3.15036915,-2.71613382,0.43423533,13.7836
 
 Pass/Fail,FAIL

@@ -8,7 +8,7 @@ Parameters:
   J2 = 0.5
   reps = 4
   maxiter = 10000
-  num_states = 2
+  num_states = 1
 
 ======================================================================
 Energy Comparison
@@ -19,12 +19,6 @@ Ground State (E0):
   VQD: -2.81208577
   Difference: 0.46869064
   Relative Error: 14.2860%
-
-1st Excited State (E1):
-  ED:  -2.82072051
-  VQD: -2.32249155
-  Difference: 0.49822896
-  Relative Error: 17.6632%
 
 ======================================================================
 Verdict: FAIL

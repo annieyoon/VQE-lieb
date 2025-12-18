@@ -206,7 +206,7 @@ def run_vqd_single_level(seed, level, H_spin, ans, maxiter, prev_results, beta=5
     }
 
 def compare_ed_vqd(lattice_size='L=1', J1=1.0, J2=0.3, reps=10, maxiter=5000, save_results=True, results_dir=None,
-                   num_seeds=4, num_processes=None, load_e0_path=None, save_e0_only=False):
+                   num_seeds=4, num_processes=None, load_e0_path=None, save_e0_only=False, num_states=3):
     """
     ED와 VQD 결과를 비교합니다 (L=1, L=2, L=4 지원).
     각 level에서 여러 initial seed로 병렬 실행하여 가장 낮은 에너지를 선택합니다.
@@ -235,6 +235,8 @@ def compare_ed_vqd(lattice_size='L=1', J1=1.0, J2=0.3, reps=10, maxiter=5000, sa
         Path to load pre-computed E0 state (pickle file)
     save_e0_only : bool
         If True, only compute and save E0, then exit (default: False)
+    num_states : int
+        Number of energy states to compute (default: 3 for E0, E1, E2)
     """
     # Create results directory with timestamp subdirectory
     if save_results:
@@ -296,12 +298,12 @@ def compare_ed_vqd(lattice_size='L=1', J1=1.0, J2=0.3, reps=10, maxiter=5000, sa
         mixer_layers=mixer_layers,
         pairs=pairs,
         return_init=True,
-        initialization='triplet'  # Use singlet initialization for all levels
+        initialization='triplet'  # Use triplet(s=1) initialization for all levels
     )
     ans = init_circuit.compose(ans_parametric)
 
     # Level-by-level optimization with multi-seed parallel runs
-    k_levels = 3
+    k_levels = num_states
     vqd_energies = []
     vqd_params = []
     prev_results = []  # Store previous level results for deflation
@@ -348,14 +350,14 @@ def compare_ed_vqd(lattice_size='L=1', J1=1.0, J2=0.3, reps=10, maxiter=5000, sa
     start_level = 1 if e0_loaded else 0
 
     for level in range(start_level, k_levels):
-        # All levels use the same ansatz structure (with singlet initialization)
+        # All levels use the same ansatz structure (with singlet initialization + one triplet initialization)
         # Level 0: Small perturbation around zero (near singlet)
         # Level 1+: Random uniform (explore different states)
         if level == 0:
-            print(f"\n    Level {level} (Ground State): Singlet initialization + small perturbation")
+            print(f"\n    Level {level} (Ground State): Triplet initialization + small perturbation")
             use_init = True
         else:
-            print(f"\n    Level {level} (Excited State): Singlet initialization + random parameters")
+            print(f"\n    Level {level} (Excited State): Triplet initialization + random parameters")
             use_init = False
 
         print(f"\n    Level {level}: Running {num_seeds} parallel optimizations...")
@@ -453,63 +455,93 @@ def compare_ed_vqd(lattice_size='L=1', J1=1.0, J2=0.3, reps=10, maxiter=5000, sa
                 print(f"   Use this file with --load-e0 option to skip E0 computation in future runs")
                 return {'E0': best_energy}, state_save_path
 
+    # Extract VQD energies based on num_states
     E0_VQD = vqd_energies[0]
-    E1_VQD = vqd_energies[1]
-    E2_VQD = vqd_energies[2]
-    
+    E1_VQD = vqd_energies[1] if num_states >= 2 else None
+    E2_VQD = vqd_energies[2] if num_states >= 3 else None
+
     print(f"    E0 (VQD) = {E0_VQD:.8f}")
-    print(f"    E1 (VQD) = {E1_VQD:.8f}")
-    print(f"    E2 (VQD) = {E2_VQD:.8f}")
-    print(f"    Gap (E1-E0) = {E1_VQD - E0_VQD:.8f}")
-    
+    if E1_VQD is not None:
+        print(f"    E1 (VQD) = {E1_VQD:.8f}")
+        print(f"    Gap (E1-E0) = {E1_VQD - E0_VQD:.8f}")
+    if E2_VQD is not None:
+        print(f"    E2 (VQD) = {E2_VQD:.8f}")
+
     # ========== 4. 비교 결과 ==========
     print("\n" + "="*70)
     print("COMPARISON RESULTS")
     print("="*70)
-    
+
     diff_E0 = abs(E0_ED - E0_VQD)
-    diff_E1 = abs(E1_ED - E1_VQD)
-    diff_E2 = abs(E2_ED - E2_VQD)
-    
+    diff_E1 = abs(E1_ED - E1_VQD) if E1_VQD is not None else None
+    diff_E2 = abs(E2_ED - E2_VQD) if E2_VQD is not None else None
+
     print(f"\nEnergy Level 0 (Ground State):")
     print(f"  ED:  {E0_ED:.8f}")
     print(f"  VQD: {E0_VQD:.8f}")
     print(f"  |Difference|: {diff_E0:.8f}")
     print(f"  Relative error: {diff_E0/abs(E0_ED)*100:.4f}%")
-    
-    print(f"\nEnergy Level 1 (1st Excited):")
-    print(f"  ED:  {E1_ED:.8f}")
-    print(f"  VQD: {E1_VQD:.8f}")
-    print(f"  |Difference|: {diff_E1:.8f}")
-    print(f"  Relative error: {diff_E1/abs(E1_ED)*100:.4f}%")
-    
-    print(f"\nEnergy Level 2 (2nd Excited):")
-    print(f"  ED:  {E2_ED:.8f}")
-    print(f"  VQD: {E2_VQD:.8f}")
-    print(f"  |Difference|: {diff_E2:.8f}")
-    print(f"  Relative error: {diff_E2/abs(E2_ED)*100:.4f}%")
-    
+
+    if E1_VQD is not None:
+        print(f"\nEnergy Level 1 (1st Excited):")
+        print(f"  ED:  {E1_ED:.8f}")
+        print(f"  VQD: {E1_VQD:.8f}")
+        print(f"  |Difference|: {diff_E1:.8f}")
+        print(f"  Relative error: {diff_E1/abs(E1_ED)*100:.4f}%")
+
+    if E2_VQD is not None:
+        print(f"\nEnergy Level 2 (2nd Excited):")
+        print(f"  ED:  {E2_ED:.8f}")
+        print(f"  VQD: {E2_VQD:.8f}")
+        print(f"  |Difference|: {diff_E2:.8f}")
+        print(f"  Relative error: {diff_E2/abs(E2_ED)*100:.4f}%")
+
     # ========== 5. 판정 ==========
     print("\n" + "="*70)
     print("VERDICT")
     print("="*70)
-    
+
     tolerance = 1e-3  # 0.1% tolerance
-    
-    if diff_E0 < tolerance and diff_E1 < tolerance and diff_E2 < tolerance:
+
+    # Check only computed states
+    all_pass = diff_E0 < tolerance
+    if E1_VQD is not None:
+        all_pass = all_pass and diff_E1 < tolerance
+    if E2_VQD is not None:
+        all_pass = all_pass and diff_E2 < tolerance
+
+    if all_pass:
         print("✅ PASS: VQD results match ED within tolerance!")
     else:
         print("❌ FAIL: VQD results differ from ED significantly.")
         if diff_E0 >= tolerance:
             print(f"   - E0 difference ({diff_E0:.6f}) exceeds tolerance ({tolerance})")
-        if diff_E1 >= tolerance:
+        if E1_VQD is not None and diff_E1 >= tolerance:
             print(f"   - E1 difference ({diff_E1:.6f}) exceeds tolerance ({tolerance})")
-        if diff_E2 >= tolerance:
+        if E2_VQD is not None and diff_E2 >= tolerance:
             print(f"   - E2 difference ({diff_E2:.6f}) exceeds tolerance ({tolerance})")
-    
+
     print("="*70)
 
     # Prepare results dictionary
+    ed_dict = {'E0': E0_ED}
+    vqd_dict = {'E0': E0_VQD}
+    diff_dict = {'E0': diff_E0}
+
+    if E1_VQD is not None:
+        ed_dict['E1'] = E1_ED
+        vqd_dict['E1'] = E1_VQD
+        diff_dict['E1'] = diff_E1
+
+    if E2_VQD is not None:
+        ed_dict['E2'] = E2_ED
+        vqd_dict['E2'] = E2_VQD
+        diff_dict['E2'] = diff_E2
+
+    vqd_dict['eigenvalues'] = vqd_energies
+    vqd_dict['optimal_parameters'] = vqd_params
+    vqd_dict['optimization_history'] = prev_results  # Contains energy_history and all_seed_results
+
     results = {
         'parameters': {
             'lattice': lattice_size,
@@ -518,19 +550,13 @@ def compare_ed_vqd(lattice_size='L=1', J1=1.0, J2=0.3, reps=10, maxiter=5000, sa
             'reps': reps,
             'maxiter': maxiter,
             'num_seeds': num_seeds,
-            'num_processes': num_processes or cpu_count()
+            'num_processes': num_processes or cpu_count(),
+            'num_states': num_states
         },
-        'ED': {'E0': E0_ED, 'E1': E1_ED, 'E2': E2_ED},
-        'VQD': {
-            'E0': E0_VQD,
-            'E1': E1_VQD,
-            'E2': E2_VQD,
-            'eigenvalues': vqd_energies,
-            'optimal_parameters': vqd_params,
-            'optimization_history': prev_results  # Contains energy_history and all_seed_results
-        },
-        'diff': {'E0': diff_E0, 'E1': diff_E1, 'E2': diff_E2},
-        'pass': diff_E0 < tolerance and diff_E1 < tolerance and diff_E2 < tolerance,
+        'ED': ed_dict,
+        'VQD': vqd_dict,
+        'diff': diff_dict,
+        'pass': all_pass,
     }
 
     # Save results
@@ -548,11 +574,14 @@ def compare_ed_vqd(lattice_size='L=1', J1=1.0, J2=0.3, reps=10, maxiter=5000, sa
             writer.writerow(['J2', J2])
             writer.writerow(['reps', reps])
             writer.writerow(['maxiter', maxiter])
+            writer.writerow(['num_states', num_states])
             writer.writerow([])
             writer.writerow(['Energy Level', 'ED', 'VQD', 'Difference', 'Relative Error (%)'])
             writer.writerow(['E0 (Ground)', f'{E0_ED:.8f}', f'{E0_VQD:.8f}', f'{diff_E0:.8f}', f'{diff_E0/abs(E0_ED)*100:.4f}'])
-            writer.writerow(['E1 (1st Excited)', f'{E1_ED:.8f}', f'{E1_VQD:.8f}', f'{diff_E1:.8f}', f'{diff_E1/abs(E1_ED)*100:.4f}'])
-            writer.writerow(['E2 (2nd Excited)', f'{E2_ED:.8f}', f'{E2_VQD:.8f}', f'{diff_E2:.8f}', f'{diff_E2/abs(E2_ED)*100:.4f}'])
+            if E1_VQD is not None:
+                writer.writerow(['E1 (1st Excited)', f'{E1_ED:.8f}', f'{E1_VQD:.8f}', f'{diff_E1:.8f}', f'{diff_E1/abs(E1_ED)*100:.4f}'])
+            if E2_VQD is not None:
+                writer.writerow(['E2 (2nd Excited)', f'{E2_ED:.8f}', f'{E2_VQD:.8f}', f'{diff_E2:.8f}', f'{diff_E2/abs(E2_ED)*100:.4f}'])
             writer.writerow([])
             writer.writerow(['Pass/Fail', 'PASS' if results['pass'] else 'FAIL'])
 
@@ -566,7 +595,8 @@ def compare_ed_vqd(lattice_size='L=1', J1=1.0, J2=0.3, reps=10, maxiter=5000, sa
             f.write(f"  J1 = {J1}\n")
             f.write(f"  J2 = {J2}\n")
             f.write(f"  reps = {reps}\n")
-            f.write(f"  maxiter = {maxiter}\n\n")
+            f.write(f"  maxiter = {maxiter}\n")
+            f.write(f"  num_states = {num_states}\n\n")
             f.write("="*70 + "\n")
             f.write("Energy Comparison\n")
             f.write("="*70 + "\n\n")
@@ -575,16 +605,18 @@ def compare_ed_vqd(lattice_size='L=1', J1=1.0, J2=0.3, reps=10, maxiter=5000, sa
             f.write(f"  VQD: {E0_VQD:.8f}\n")
             f.write(f"  Difference: {diff_E0:.8f}\n")
             f.write(f"  Relative Error: {diff_E0/abs(E0_ED)*100:.4f}%\n\n")
-            f.write(f"1st Excited State (E1):\n")
-            f.write(f"  ED:  {E1_ED:.8f}\n")
-            f.write(f"  VQD: {E1_VQD:.8f}\n")
-            f.write(f"  Difference: {diff_E1:.8f}\n")
-            f.write(f"  Relative Error: {diff_E1/abs(E1_ED)*100:.4f}%\n\n")
-            f.write(f"2nd Excited State (E2):\n")
-            f.write(f"  ED:  {E2_ED:.8f}\n")
-            f.write(f"  VQD: {E2_VQD:.8f}\n")
-            f.write(f"  Difference: {diff_E2:.8f}\n")
-            f.write(f"  Relative Error: {diff_E2/abs(E2_ED)*100:.4f}%\n\n")
+            if E1_VQD is not None:
+                f.write(f"1st Excited State (E1):\n")
+                f.write(f"  ED:  {E1_ED:.8f}\n")
+                f.write(f"  VQD: {E1_VQD:.8f}\n")
+                f.write(f"  Difference: {diff_E1:.8f}\n")
+                f.write(f"  Relative Error: {diff_E1/abs(E1_ED)*100:.4f}%\n\n")
+            if E2_VQD is not None:
+                f.write(f"2nd Excited State (E2):\n")
+                f.write(f"  ED:  {E2_ED:.8f}\n")
+                f.write(f"  VQD: {E2_VQD:.8f}\n")
+                f.write(f"  Difference: {diff_E2:.8f}\n")
+                f.write(f"  Relative Error: {diff_E2/abs(E2_ED)*100:.4f}%\n\n")
             f.write("="*70 + "\n")
             f.write(f"Verdict: {'PASS' if results['pass'] else 'FAIL'}\n")
             f.write("="*70 + "\n")

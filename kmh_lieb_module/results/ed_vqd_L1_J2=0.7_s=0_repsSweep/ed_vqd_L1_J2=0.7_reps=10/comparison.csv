@@ -1,0 +1,13 @@
+Parameter,Value
+Lattice,L=1
+J1,1.0
+J2,0.7
+reps,10
+maxiter,5000
+num_states,2
+
+Energy Level,ED,VQD,Difference,Relative Error (%)
+E0 (Ground),-3.15036915,-3.15002788,0.00034127,0.0108
+E1 (1st Excited),-2.88439374,-2.88490754,0.00051381,0.0178
+
+Pass/Fail,PASS
